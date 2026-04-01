@@ -1,0 +1,311 @@
+# =============================================================================
+# Enterprise ELK + OpenTelemetry Stack
+# Docker Compose Configuration
+# =============================================================================
+# Architecture:
+#   Application -> OTEL Collector -> Elasticsearch (traces, metrics, logs)
+#                                 -> Logstash (logs processing)
+#   Kibana <- Elasticsearch (visualization)
+#   Filebeat -> Logstash (file-based log collection)
+# =============================================================================
+
+services:
+  # ===========================================================================
+  # Elasticsearch - Search & Analytics Engine
+  # ===========================================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.13.4}
+    container_name: elasticsearch
+    hostname: elasticsearch
+    restart: unless-stopped
+    environment:
+      - node.name=es-node-01
+      - cluster.name=${CLUSTER_NAME:-elk-otel-cluster}
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+      - "ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms1g -Xmx1g}"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+      - ./elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+      - "9300:9300"
+    networks:
+      - elk-otel-net
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\"\\|\"status\":\"yellow\"'"
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ===========================================================================
+  # Logstash - Data Processing Pipeline
+  # ===========================================================================
+  logstash:
+    image: docker.elastic.co/logstash/logstash:${ELASTIC_VERSION:-8.13.4}
+    container_name: logstash
+    hostname: logstash
+    restart: unless-stopped
+    environment:
+      - "LS_JAVA_OPTS=${LS_JAVA_OPTS:--Xms512m -Xmx512m}"
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+    volumes:
+      - ./logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ./logstash/config/pipelines.yml:/usr/share/logstash/config/pipelines.yml:ro
+      - ./logstash/pipeline/:/usr/share/logstash/pipeline/:ro
+      - logstash-data:/usr/share/logstash/data
+    ports:
+      - "${LOGSTASH_PORT_BEATS:-5044}:5044"
+      - "${LOGSTASH_PORT_HTTP:-5000}:5000/tcp"
+      - "${LOGSTASH_PORT_HTTP:-5000}:5000/udp"
+      - "9600:9600"
+    networks:
+      - elk-otel-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9600/_node/stats | grep -q '\"status\":\"green\"'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ===========================================================================
+  # Kibana - Visualization & Dashboard
+  # ===========================================================================
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-8.13.4}
+    container_name: kibana
+    hostname: kibana
+    restart: unless-stopped
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}
+      - xpack.security.enabled=true
+    volumes:
+      - ./kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - kibana-data:/usr/share/kibana/data
+    ports:
+      - "${KIBANA_PORT:-5601}:5601"
+    networks:
+      - elk-otel-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"overall\":{\"level\":\"available\"}'"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
+  # ===========================================================================
+  # OpenTelemetry Collector - Telemetry Data Pipeline
+  # ===========================================================================
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION:-0.96.0}
+    container_name: otel-collector
+    hostname: otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      # OTLP gRPC receiver
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      # OTLP HTTP receiver
+      - "${OTEL_HTTP_PORT:-4318}:4318"
+      # Health check
+      - "${OTEL_HEALTH_PORT:-13133}:13133"
+      # zPages (debug)
+      - "${OTEL_ZPAGES_PORT:-55679}:55679"
+      # Prometheus metrics (self-monitoring)
+      - "8888:8888"
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+    networks:
+      - elk-otel-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:13133/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ===========================================================================
+  # Filebeat - Lightweight Log Shipper
+  # ===========================================================================
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:${ELASTIC_VERSION:-8.13.4}
+    container_name: filebeat
+    hostname: filebeat
+    restart: unless-stopped
+    user: root
+    volumes:
+      - ./filebeat/config/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - filebeat-data:/usr/share/filebeat/data
+    networks:
+      - elk-otel-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      logstash:
+        condition: service_started
+    command: ["filebeat", "-e", "-strict.perms=false"]
+
+  # ===========================================================================
+  # Setup - One-time initialization container
+  # ===========================================================================
+  setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.13.4}
+    container_name: elk-setup
+    user: "0"
+    command: >
+      bash -c '
+        echo "Waiting for Elasticsearch to be ready...";
+        until curl -s -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} http://elasticsearch:9200 | grep -q "cluster_name"; do
+          sleep 5;
+        done;
+
+        echo "Setting kibana_system password...";
+        curl -s -X POST -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
+          -H "Content-Type: application/json" \
+          http://elasticsearch:9200/_security/user/kibana_system/_password \
+          -d "{\"password\":\"${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}\"}" ;
+
+        echo "";
+        echo "Creating otel-traces index template...";
+        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
+          -H "Content-Type: application/json" \
+          http://elasticsearch:9200/_index_template/otel-traces \
+          -d "{
+            \"index_patterns\": [\"otel-traces-*\"],
+            \"template\": {
+              \"settings\": {
+                \"number_of_shards\": 1,
+                \"number_of_replicas\": 0,
+                \"index.lifecycle.name\": \"otel-default-policy\"
+              }
+            },
+            \"priority\": 200
+          }";
+
+        echo "";
+        echo "Creating otel-metrics index template...";
+        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
+          -H "Content-Type: application/json" \
+          http://elasticsearch:9200/_index_template/otel-metrics \
+          -d "{
+            \"index_patterns\": [\"otel-metrics-*\"],
+            \"template\": {
+              \"settings\": {
+                \"number_of_shards\": 1,
+                \"number_of_replicas\": 0,
+                \"index.lifecycle.name\": \"otel-default-policy\"
+              }
+            },
+            \"priority\": 200
+          }";
+
+        echo "";
+        echo "Creating otel-logs index template...";
+        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
+          -H "Content-Type: application/json" \
+          http://elasticsearch:9200/_index_template/otel-logs \
+          -d "{
+            \"index_patterns\": [\"otel-logs-*\"],
+            \"template\": {
+              \"settings\": {
+                \"number_of_shards\": 1,
+                \"number_of_replicas\": 0,
+                \"index.lifecycle.name\": \"otel-default-policy\"
+              }
+            },
+            \"priority\": 200
+          }";
+
+        echo "";
+        echo "Creating ILM policy...";
+        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
+          -H "Content-Type: application/json" \
+          http://elasticsearch:9200/_ilm/policy/otel-default-policy \
+          -d "{
+            \"policy\": {
+              \"phases\": {
+                \"hot\": {
+                  \"actions\": {
+                    \"rollover\": {
+                      \"max_age\": \"7d\",
+                      \"max_primary_shard_size\": \"50gb\"
+                    }
+                  }
+                },
+                \"warm\": {
+                  \"min_age\": \"30d\",
+                  \"actions\": {
+                    \"shrink\": { \"number_of_shards\": 1 },
+                    \"forcemerge\": { \"max_num_segments\": 1 }
+                  }
+                },
+                \"delete\": {
+                  \"min_age\": \"90d\",
+                  \"actions\": { \"delete\": {} }
+                }
+              }
+            }
+          }";
+
+        echo "";
+        echo "Setup completed successfully!";
+      '
+    networks:
+      - elk-otel-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  elasticsearch-data:
+    driver: local
+  logstash-data:
+    driver: local
+  kibana-data:
+    driver: local
+  filebeat-data:
+    driver: local
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  elk-otel-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

@@ -1,0 +1,44 @@
+# =============================================================================
+# Kibana Configuration
+# =============================================================================
+server.name: kibana
+server.host: "0.0.0.0"
+server.port: 5601
+
+# Elasticsearch connection
+elasticsearch.hosts: ["http://elasticsearch:9200"]
+elasticsearch.username: "kibana_system"
+elasticsearch.password: "${KIBANA_SYSTEM_PASSWORD}"
+
+# Security
+xpack.security.enabled: true
+xpack.encryptedSavedObjects.encryptionKey: "a]3Lk1Z2q9w8r5t6y7u8i9o0p1a2s3d4"
+
+# Monitoring
+monitoring.ui.container.elasticsearch.enabled: true
+
+# Logging
+logging:
+  appenders:
+    default:
+      type: console
+      layout:
+        type: json
+  root:
+    level: info
+    appenders: [default]
+
+# i18n
+i18n.locale: "en"
+
+# Telemetry
+telemetry.enabled: false
+
+# APM
+xpack.apm.ui.enabled: true
+
+# Data views
+data_views.enabled: true
+
+# Discover
+discover.search.fieldsFromSource: false

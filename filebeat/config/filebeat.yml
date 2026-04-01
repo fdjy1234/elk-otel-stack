@@ -1,0 +1,50 @@
+# =============================================================================
+# Filebeat Configuration - Docker Log Collection
+# =============================================================================
+filebeat.inputs:
+  # Docker container logs
+  - type: container
+    paths:
+      - "/var/lib/docker/containers/*/*.log"
+    processors:
+      - add_docker_metadata:
+          host: "unix:///var/run/docker.sock"
+      - decode_json_fields:
+          fields: ["message"]
+          process_array: false
+          max_depth: 3
+          target: "json"
+          overwrite_keys: true
+          add_error_key: true
+
+# Autodiscover - Automatically discover Docker containers
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      hints.enabled: true
+      hints.default_config:
+        type: container
+        paths:
+          - /var/lib/docker/containers/${data.docker.container.id}/*.log
+
+# Output to Logstash
+output.logstash:
+  hosts: ["logstash:5044"]
+  bulk_max_size: 1024
+  loadbalance: true
+
+# Processors
+processors:
+  - add_host_metadata:
+      when.not.contains.tags: forwarded
+  - add_cloud_metadata: ~
+  - add_docker_metadata: ~
+
+# Logging
+logging.level: info
+logging.to_files: false
+logging.to_stderr: true
+
+# Monitoring
+monitoring:
+  enabled: false

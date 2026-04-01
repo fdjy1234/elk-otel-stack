@@ -1,0 +1,14 @@
+# =============================================================================
+# Logstash Pipeline Configuration
+# =============================================================================
+- pipeline.id: beats-pipeline
+  path.config: "/usr/share/logstash/pipeline/01-beats-input.conf"
+  pipeline.workers: 2
+
+- pipeline.id: syslog-pipeline
+  path.config: "/usr/share/logstash/pipeline/02-syslog-input.conf"
+  pipeline.workers: 1
+
+- pipeline.id: json-pipeline
+  path.config: "/usr/share/logstash/pipeline/03-json-input.conf"
+  pipeline.workers: 1

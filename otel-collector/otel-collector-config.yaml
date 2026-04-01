@@ -1,0 +1,168 @@
+# =============================================================================
+# OpenTelemetry Collector Configuration
+# =============================================================================
+# Receives traces, metrics, and logs via OTLP protocol
+# Exports to Elasticsearch directly for traces/metrics
+# Exports to Logstash for log processing pipeline
+# =============================================================================
+
+receivers:
+  # OTLP Receiver - Primary telemetry ingestion point
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        max_recv_msg_size_mib: 16
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins:
+            - "*"
+
+  # Host Metrics - Collect system-level metrics from the collector host
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization:
+            enabled: true
+      memory:
+        metrics:
+          system.memory.utilization:
+            enabled: true
+      disk: {}
+      network: {}
+      load: {}
+
+  # Prometheus Receiver - Scrape Prometheus-format metrics
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: "otel-collector"
+          scrape_interval: 30s
+          static_configs:
+            - targets: ["0.0.0.0:8888"]
+
+processors:
+  # Batch Processor - Batches telemetry data for efficiency
+  batch:
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+    timeout: 5s
+
+  # Memory Limiter - Prevents OOM by limiting memory usage
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  # Resource Detection - Automatically detect host/container metadata
+  resourcedetection:
+    detectors: [env, system, docker]
+    timeout: 5s
+    override: false
+
+  # Resource Processor - Add custom attributes
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: "production"
+        action: upsert
+      - key: service.namespace
+        value: "enterprise"
+        action: upsert
+
+  # Attributes Processor - Transform span attributes
+  attributes:
+    actions:
+      - key: environment
+        from_attribute: deployment.environment
+        action: upsert
+
+  # Filter Processor - Drop noisy health check spans
+  filter:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.route"] == "/health"'
+        - 'attributes["http.route"] == "/ready"'
+        - 'attributes["http.route"] == "/live"'
+
+exporters:
+  # Elasticsearch Exporter - Direct export for traces and metrics
+  elasticsearch:
+    endpoints:
+      - http://elasticsearch:9200
+    user: elastic
+    password: ${env:ELASTIC_PASSWORD}
+    traces_index: otel-traces
+    logs_index: otel-logs
+    discover:
+      on_start: true
+    retry:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+    flush:
+      bytes: 5242880
+      interval: 5s
+    mapping:
+      mode: ecs
+
+  # OTLP/HTTP Exporter - Send to Logstash for additional processing
+  otlphttp/logstash:
+    endpoint: http://logstash:5000
+    tls:
+      insecure: true
+
+  # Logging Exporter - Debug output (reduce verbosity in production)
+  debug:
+    verbosity: basic
+    sampling_initial: 5
+    sampling_thereafter: 200
+
+extensions:
+  # Health Check Extension
+  health_check:
+    endpoint: 0.0.0.0:13133
+    path: "/"
+    check_collector_pipeline:
+      enabled: true
+      interval: "30s"
+      exporter_failure_threshold: 5
+
+  # zPages Extension - Debug UI
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+  # Performance Profiler
+  pprof:
+    endpoint: 0.0.0.0:1777
+
+service:
+  extensions: [health_check, zpages, pprof]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      address: 0.0.0.0:8888
+
+  pipelines:
+    # Traces Pipeline
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resourcedetection, resource, filter, batch]
+      exporters: [elasticsearch, debug]
+
+    # Metrics Pipeline (elasticsearch exporter doesn't support metrics in this version)
+    metrics:
+      receivers: [otlp, hostmetrics, prometheus]
+      processors: [memory_limiter, resourcedetection, resource, batch]
+      exporters: [debug]
+
+    # Logs Pipeline
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resourcedetection, resource, batch]
+      exporters: [elasticsearch, debug]

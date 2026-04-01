@@ -1,0 +1,20 @@
+# Ignore data volumes
+elasticsearch/data/
+logstash/data/
+kibana/data/
+
+# Ignore logs
+*.log
+logs/
+
+# Environment overrides
+.env.local
+.env.production
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

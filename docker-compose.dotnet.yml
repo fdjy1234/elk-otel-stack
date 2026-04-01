@@ -1,0 +1,32 @@
+# =============================================================================
+# Docker Compose Override - .NET Sample Application
+# =============================================================================
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dotnet.yml up -d
+# =============================================================================
+
+services:
+  sample-dotnet-api:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+    container_name: sample-dotnet-api
+    hostname: sample-dotnet-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - OTEL_SERVICE_NAME=sample-dotnet-api
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      - DEPLOYMENT_ENV=docker
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - elk-otel-net
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

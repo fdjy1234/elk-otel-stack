@@ -1,0 +1,39 @@
+# =============================================================================
+# Elasticsearch Configuration
+# =============================================================================
+cluster.name: "elk-otel-cluster"
+node.name: "es-node-01"
+
+# Network
+network.host: 0.0.0.0
+http.port: 9200
+
+# Discovery (single-node)
+discovery.type: single-node
+
+# Security
+xpack.security.enabled: true
+xpack.security.http.ssl.enabled: false
+xpack.security.transport.ssl.enabled: false
+
+# Monitoring (legacy - use metricbeat for monitoring in production)
+# xpack.monitoring.collection.enabled: true
+
+# Index Lifecycle Management (always enabled in 8.x, no config needed)
+
+# Memory
+indices.memory.index_buffer_size: 20%
+
+# Thread Pool
+thread_pool:
+  write:
+    queue_size: 1000
+  search:
+    queue_size: 1000
+
+# Action
+action.destructive_requires_name: true
+
+# Logging
+logger.level: INFO
+logger.org.elasticsearch.discovery: WARN
