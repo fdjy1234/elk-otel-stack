@@ -2,76 +2,54 @@
 # =============================================================================
 # ELK + OpenTelemetry Stack - Health Check Script
 # =============================================================================
-set -euo pipefail
+# Exits non-zero if any service is down.
+set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+cd "$(dirname "$SCRIPT_DIR")"
+source "$SCRIPT_DIR/load-env.sh"
 
-cd "$PROJECT_DIR"
+ES_URL="http://localhost:${ELASTICSEARCH_PORT:-9200}"
+FAILED=0
 
-# Load environment
-if [[ -f .env ]]; then
-    export $(grep -v '^#' .env | xargs)
-fi
-
-ES_PASSWORD="${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}"
-ES_HOST="localhost"
-ES_PORT="${ELASTICSEARCH_PORT:-9200}"
-KIBANA_PORT="${KIBANA_PORT:-5601}"
-OTEL_HEALTH_PORT="${OTEL_HEALTH_PORT:-13133}"
+check() { # name expected-text curl-args...
+    local name=$1 expected=$2; shift 2
+    printf '%-17s' "[$name]"
+    if curl -s -m 10 "$@" | grep -q "$expected"; then
+        echo "OK"
+    else
+        echo "FAILED"
+        FAILED=1
+    fi
+}
 
 echo "============================================="
 echo " ELK + OpenTelemetry Stack - Health Check"
 echo "============================================="
 echo ""
+check "Elasticsearch"  '"status":"\(green\|yellow\)"' -u "elastic:$ELASTIC_PASSWORD" "$ES_URL/_cluster/health"
+check "Logstash"       '"status":"green"'              "http://localhost:9600/"
+check "Kibana"         '"level":"available"'           "http://localhost:${KIBANA_PORT:-5601}/api/status"
+check "OTEL Collector" 'Server available'              "http://localhost:${OTEL_HEALTH_PORT:-13133}/"
 
-# Elasticsearch
-echo -n "[Elasticsearch] "
-ES_HEALTH=$(curl -s -u "elastic:$ES_PASSWORD" "http://$ES_HOST:$ES_PORT/_cluster/health" 2>/dev/null)
-if echo "$ES_HEALTH" | grep -q '"status"'; then
-    STATUS=$(echo "$ES_HEALTH" | grep -o '"status":"[^"]*"' | cut -d'"' -f4)
-    NODES=$(echo "$ES_HEALTH" | grep -o '"number_of_nodes":[0-9]*' | cut -d: -f2)
-    echo "OK (status: $STATUS, nodes: $NODES)"
-else
-    echo "FAILED - Cannot connect"
-fi
+# APM Server and Filebeat publish no port, so ask Docker
+for service in apm-server filebeat; do
+    printf '%-17s' "[$service]"
+    state=$(docker inspect "$service" --format '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}' 2>/dev/null)
+    case "$state" in
+        "running healthy"|"running") echo "OK" ;;
+        *) echo "FAILED (${state:-not running})"; FAILED=1 ;;
+    esac
+done
 
-# Logstash
-echo -n "[Logstash]      "
-LS_HEALTH=$(curl -s "http://localhost:9600/_node/stats" 2>/dev/null)
-if echo "$LS_HEALTH" | grep -q '"status"'; then
-    echo "OK"
-else
-    echo "FAILED - Cannot connect"
-fi
-
-# Kibana
-echo -n "[Kibana]        "
-KB_HEALTH=$(curl -s "http://localhost:$KIBANA_PORT/api/status" 2>/dev/null)
-if echo "$KB_HEALTH" | grep -q '"level"'; then
-    echo "OK"
-else
-    echo "FAILED - Cannot connect (may still be starting)"
-fi
-
-# OpenTelemetry Collector
-echo -n "[OTEL Collector] "
-OTEL_HEALTH=$(curl -s "http://localhost:$OTEL_HEALTH_PORT/" 2>/dev/null)
-if [[ $? -eq 0 ]]; then
-    echo "OK"
-else
-    echo "FAILED - Cannot connect"
-fi
-
-# Docker containers
 echo ""
 echo "--- Container Status ---"
-docker compose ps --format "table {{.Name}}\t{{.Status}}\t{{.Ports}}" 2>/dev/null || docker compose ps
+docker compose ps -a --format "table {{.Name}}\t{{.Status}}"
 
-# Elasticsearch indices
 echo ""
-echo "--- Elasticsearch Indices ---"
-curl -s -u "elastic:$ES_PASSWORD" "http://$ES_HOST:$ES_PORT/_cat/indices?v&h=health,status,index,docs.count,store.size" 2>/dev/null | head -20 || echo "Cannot retrieve indices"
+echo "--- Elasticsearch Data Streams ---"
+curl -s -u "elastic:$ELASTIC_PASSWORD" "$ES_URL/_cat/indices/logs-*,metrics-*,traces-*?v&h=health,index,docs.count,store.size&s=index"
 
 echo ""
 echo "============================================="
+exit "$FAILED"

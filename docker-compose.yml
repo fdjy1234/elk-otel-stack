@@ -3,8 +3,8 @@
 # Docker Compose Configuration
 # =============================================================================
 # Architecture:
-#   Application -> OTEL Collector -> Elasticsearch (traces, metrics, logs)
-#                                 -> Logstash (logs processing)
+#   Application -> OTEL Collector -> Elasticsearch (metrics, logs)
+#                                 -> APM Server -> Elasticsearch (traces)
 #   Kibana <- Elasticsearch (visualization)
 #   Filebeat -> Logstash (file-based log collection)
 # =============================================================================
@@ -14,7 +14,7 @@ services:
   # Elasticsearch - Search & Analytics Engine
   # ===========================================================================
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.13.4}
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-9.6.0}
     container_name: elasticsearch
     hostname: elasticsearch
     restart: unless-stopped
@@ -58,7 +58,7 @@ services:
   # Logstash - Data Processing Pipeline
   # ===========================================================================
   logstash:
-    image: docker.elastic.co/logstash/logstash:${ELASTIC_VERSION:-8.13.4}
+    image: docker.elastic.co/logstash/logstash:${ELASTIC_VERSION:-9.6.0}
     container_name: logstash
     hostname: logstash
     restart: unless-stopped
@@ -72,16 +72,18 @@ services:
       - logstash-data:/usr/share/logstash/data
     ports:
       - "${LOGSTASH_PORT_BEATS:-5044}:5044"
-      - "${LOGSTASH_PORT_HTTP:-5000}:5000/tcp"
-      - "${LOGSTASH_PORT_HTTP:-5000}:5000/udp"
+      - "${LOGSTASH_PORT_SYSLOG:-5000}:5000/tcp"
+      - "${LOGSTASH_PORT_SYSLOG:-5000}:5000/udp"
+      # JSON over HTTP (application logs)
+      - "${LOGSTASH_PORT_JSON:-8081}:8080"
       - "9600:9600"
     networks:
       - elk-otel-net
     depends_on:
-      elasticsearch:
-        condition: service_healthy
+      setup:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "curl -s http://localhost:9600/_node/stats | grep -q '\"status\":\"green\"'"]
+      test: ["CMD-SHELL", "curl -s http://localhost:9600/ | grep -q '\"status\":\"green\"'"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -91,15 +93,13 @@ services:
   # Kibana - Visualization & Dashboard
   # ===========================================================================
   kibana:
-    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-8.13.4}
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-9.6.0}
     container_name: kibana
     hostname: kibana
     restart: unless-stopped
     environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      - ELASTICSEARCH_USERNAME=kibana_system
-      - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}
-      - xpack.security.enabled=true
+      - KIBANA_SYSTEM_PASSWORD=${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}
+      - KIBANA_ENCRYPTION_KEY=${KIBANA_ENCRYPTION_KEY:-ChangeMeToARandom32CharacterKey!!}
     volumes:
       - ./kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
       - kibana-data:/usr/share/kibana/data
@@ -108,8 +108,8 @@ services:
     networks:
       - elk-otel-net
     depends_on:
-      elasticsearch:
-        condition: service_healthy
+      setup:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "curl -s http://localhost:5601/api/status | grep -q '\"overall\":{\"level\":\"available\"}'"]
       interval: 30s
@@ -118,10 +118,46 @@ services:
       start_period: 120s
 
   # ===========================================================================
+  # APM Server - Turns OTLP traces into the format the Kibana APM app reads
+  # ===========================================================================
+  apm-server:
+    # The upstream image has no HTTP client, so add one for the healthcheck.
+    image: elk-otel/apm-server:${ELASTIC_VERSION:-9.6.0}
+    build:
+      dockerfile_inline: |
+        FROM docker.elastic.co/apm/apm-server:${ELASTIC_VERSION:-9.6.0}
+        COPY --from=busybox:1.37-musl /bin/busybox /bin/wget
+    container_name: apm-server
+    hostname: apm-server
+    restart: unless-stopped
+    command: ["-e", "--strict.perms=false"]
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+      - APM_SECRET_TOKEN=${APM_SECRET_TOKEN:-ChangeMeApmToken}
+    volumes:
+      - ./apm-server/config/apm-server.yml:/usr/share/apm-server/apm-server.yml:ro
+    networks:
+      - elk-otel-net
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8200/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ===========================================================================
   # OpenTelemetry Collector - Telemetry Data Pipeline
   # ===========================================================================
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION:-0.96.0}
+    # The upstream image has no shell or HTTP client, so add one for the healthcheck.
+    image: elk-otel/otel-collector:${OTEL_COLLECTOR_VERSION:-0.167.0}
+    build:
+      dockerfile_inline: |
+        FROM otel/opentelemetry-collector-contrib:${OTEL_COLLECTOR_VERSION:-0.167.0}
+        COPY --from=busybox:1.37-musl /bin/busybox /bin/wget
     container_name: otel-collector
     hostname: otel-collector
     restart: unless-stopped
@@ -141,13 +177,14 @@ services:
       - "8888:8888"
     environment:
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+      - APM_SECRET_TOKEN=${APM_SECRET_TOKEN:-ChangeMeApmToken}
     networks:
       - elk-otel-net
     depends_on:
-      elasticsearch:
+      apm-server:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:13133/ || exit 1"]
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -157,7 +194,7 @@ services:
   # Filebeat - Lightweight Log Shipper
   # ===========================================================================
   filebeat:
-    image: docker.elastic.co/beats/filebeat:${ELASTIC_VERSION:-8.13.4}
+    image: docker.elastic.co/beats/filebeat:${ELASTIC_VERSION:-9.6.0}
     container_name: filebeat
     hostname: filebeat
     restart: unless-stopped
@@ -170,117 +207,27 @@ services:
     networks:
       - elk-otel-net
     depends_on:
-      elasticsearch:
-        condition: service_healthy
+      setup:
+        condition: service_completed_successfully
       logstash:
         condition: service_started
-    command: ["filebeat", "-e", "-strict.perms=false"]
+    command: ["filebeat", "-e", "--strict.perms=false"]
 
   # ===========================================================================
-  # Setup - One-time initialization container
+  # Setup - One-shot, idempotent initialization (passwords, retention)
   # ===========================================================================
   setup:
-    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.13.4}
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-9.6.0}
     container_name: elk-setup
-    user: "0"
-    command: >
-      bash -c '
-        echo "Waiting for Elasticsearch to be ready...";
-        until curl -s -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} http://elasticsearch:9200 | grep -q "cluster_name"; do
-          sleep 5;
-        done;
-
-        echo "Setting kibana_system password...";
-        curl -s -X POST -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
-          -H "Content-Type: application/json" \
-          http://elasticsearch:9200/_security/user/kibana_system/_password \
-          -d "{\"password\":\"${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}\"}" ;
-
-        echo "";
-        echo "Creating otel-traces index template...";
-        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
-          -H "Content-Type: application/json" \
-          http://elasticsearch:9200/_index_template/otel-traces \
-          -d "{
-            \"index_patterns\": [\"otel-traces-*\"],
-            \"template\": {
-              \"settings\": {
-                \"number_of_shards\": 1,
-                \"number_of_replicas\": 0,
-                \"index.lifecycle.name\": \"otel-default-policy\"
-              }
-            },
-            \"priority\": 200
-          }";
-
-        echo "";
-        echo "Creating otel-metrics index template...";
-        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
-          -H "Content-Type: application/json" \
-          http://elasticsearch:9200/_index_template/otel-metrics \
-          -d "{
-            \"index_patterns\": [\"otel-metrics-*\"],
-            \"template\": {
-              \"settings\": {
-                \"number_of_shards\": 1,
-                \"number_of_replicas\": 0,
-                \"index.lifecycle.name\": \"otel-default-policy\"
-              }
-            },
-            \"priority\": 200
-          }";
-
-        echo "";
-        echo "Creating otel-logs index template...";
-        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
-          -H "Content-Type: application/json" \
-          http://elasticsearch:9200/_index_template/otel-logs \
-          -d "{
-            \"index_patterns\": [\"otel-logs-*\"],
-            \"template\": {
-              \"settings\": {
-                \"number_of_shards\": 1,
-                \"number_of_replicas\": 0,
-                \"index.lifecycle.name\": \"otel-default-policy\"
-              }
-            },
-            \"priority\": 200
-          }";
-
-        echo "";
-        echo "Creating ILM policy...";
-        curl -s -X PUT -u elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!} \
-          -H "Content-Type: application/json" \
-          http://elasticsearch:9200/_ilm/policy/otel-default-policy \
-          -d "{
-            \"policy\": {
-              \"phases\": {
-                \"hot\": {
-                  \"actions\": {
-                    \"rollover\": {
-                      \"max_age\": \"7d\",
-                      \"max_primary_shard_size\": \"50gb\"
-                    }
-                  }
-                },
-                \"warm\": {
-                  \"min_age\": \"30d\",
-                  \"actions\": {
-                    \"shrink\": { \"number_of_shards\": 1 },
-                    \"forcemerge\": { \"max_num_segments\": 1 }
-                  }
-                },
-                \"delete\": {
-                  \"min_age\": \"90d\",
-                  \"actions\": { \"delete\": {} }
-                }
-              }
-            }
-          }";
-
-        echo "";
-        echo "Setup completed successfully!";
-      '
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-ChangeMeToASecurePassword!}
+      - KIBANA_SYSTEM_PASSWORD=${KIBANA_SYSTEM_PASSWORD:-ChangeMeKibana!}
+      - ILM_HOT_DAYS=${ILM_HOT_DAYS:-7}
+      - ILM_WARM_DAYS=${ILM_WARM_DAYS:-30}
+      - ILM_DELETE_DAYS=${ILM_DELETE_DAYS:-90}
+    volumes:
+      - ./elasticsearch/setup.sh:/setup.sh:ro
+    entrypoint: ["bash", "/setup.sh"]
     networks:
       - elk-otel-net
     depends_on:

@@ -11,8 +11,9 @@ elasticsearch.username: "kibana_system"
 elasticsearch.password: "${KIBANA_SYSTEM_PASSWORD}"
 
 # Security
-xpack.security.enabled: true
-xpack.encryptedSavedObjects.encryptionKey: "a]3Lk1Z2q9w8r5t6y7u8i9o0p1a2s3d4"
+xpack.security.encryptionKey: "${KIBANA_ENCRYPTION_KEY}"
+xpack.encryptedSavedObjects.encryptionKey: "${KIBANA_ENCRYPTION_KEY}"
+xpack.reporting.encryptionKey: "${KIBANA_ENCRYPTION_KEY}"
 
 # Monitoring
 monitoring.ui.container.elasticsearch.enabled: true
@@ -29,7 +30,7 @@ logging:
     appenders: [default]
 
 # i18n
-i18n.locale: "en"
+i18n.defaultLocale: "en"
 
 # Telemetry
 telemetry.enabled: false
@@ -37,8 +38,3 @@ telemetry.enabled: false
 # APM
 xpack.apm.ui.enabled: true
 
-# Data views
-data_views.enabled: true
-
-# Discover
-discover.search.fieldsFromSource: false

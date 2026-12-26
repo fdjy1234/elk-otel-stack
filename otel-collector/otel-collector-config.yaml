@@ -2,8 +2,8 @@
 # OpenTelemetry Collector Configuration
 # =============================================================================
 # Receives traces, metrics, and logs via OTLP protocol
-# Exports to Elasticsearch directly for traces/metrics
-# Exports to Logstash for log processing pipeline
+# Exports metrics and logs directly to Elasticsearch (OTel-native data streams)
+# Exports traces to APM Server so the Kibana APM app can read them
 # =============================================================================
 
 receivers:
@@ -20,7 +20,7 @@ receivers:
             - "*"
 
   # Host Metrics - Collect system-level metrics from the collector host
-  hostmetrics:
+  host_metrics:
     collection_interval: 30s
     scrapers:
       cpu:
@@ -42,15 +42,9 @@ receivers:
         - job_name: "otel-collector"
           scrape_interval: 30s
           static_configs:
-            - targets: ["0.0.0.0:8888"]
+            - targets: ["localhost:8888"]
 
 processors:
-  # Batch Processor - Batches telemetry data for efficiency
-  batch:
-    send_batch_size: 1024
-    send_batch_max_size: 2048
-    timeout: 5s
-
   # Memory Limiter - Prevents OOM by limiting memory usage
   memory_limiter:
     check_interval: 5s
@@ -58,63 +52,52 @@ processors:
     spike_limit_mib: 128
 
   # Resource Detection - Automatically detect host/container metadata
-  resourcedetection:
-    detectors: [env, system, docker]
+  resource_detection:
+    detectors: [env, system]
     timeout: 5s
     override: false
 
-  # Resource Processor - Add custom attributes
+  # Resource Processor - Defaults for apps that do not set these themselves
   resource:
     attributes:
       - key: deployment.environment
         value: "production"
-        action: upsert
+        action: insert
       - key: service.namespace
         value: "enterprise"
-        action: upsert
-
-  # Attributes Processor - Transform span attributes
-  attributes:
-    actions:
-      - key: environment
-        from_attribute: deployment.environment
-        action: upsert
+        action: insert
 
   # Filter Processor - Drop noisy health check spans
   filter:
     error_mode: ignore
-    traces:
-      span:
-        - 'attributes["http.route"] == "/health"'
-        - 'attributes["http.route"] == "/ready"'
-        - 'attributes["http.route"] == "/live"'
+    trace_conditions:
+      - 'span.attributes["http.route"] == "/health"'
+      - 'span.attributes["http.route"] == "/ready"'
+      - 'span.attributes["http.route"] == "/live"'
 
 exporters:
-  # Elasticsearch Exporter - Direct export for traces and metrics
+  # Elasticsearch Exporter - metrics and logs, OTel-native mapping (the default).
+  # Exporters batch by themselves; the separate batch processor is deprecated.
+  # Writes to metrics-<dataset>.otel-<namespace> and logs-<dataset>.otel-<namespace>.
   elasticsearch:
     endpoints:
       - http://elasticsearch:9200
     user: elastic
     password: ${env:ELASTIC_PASSWORD}
-    traces_index: otel-traces
-    logs_index: otel-logs
-    discover:
-      on_start: true
-    retry:
-      enabled: true
-      initial_interval: 5s
-      max_interval: 30s
-    flush:
-      bytes: 5242880
-      interval: 5s
-    mapping:
-      mode: ecs
 
-  # OTLP/HTTP Exporter - Send to Logstash for additional processing
-  otlphttp/logstash:
-    endpoint: http://logstash:5000
+  # APM Server - traces. Writes to traces-apm-default and metrics-apm.*
+  otlp_grpc/apm:
+    endpoint: apm-server:8200
     tls:
       insecure: true
+    headers:
+      Authorization: "Bearer ${env:APM_SECRET_TOKEN}"
+    sending_queue:
+      batch:
+        flush_timeout: 5s
+        min_size: 1024
+        max_size: 2048
+        sizer: items
 
   # Logging Exporter - Debug output (reduce verbosity in production)
   debug:
@@ -127,10 +110,6 @@ extensions:
   health_check:
     endpoint: 0.0.0.0:13133
     path: "/"
-    check_collector_pipeline:
-      enabled: true
-      interval: "30s"
-      exporter_failure_threshold: 5
 
   # zPages Extension - Debug UI
   zpages:
@@ -146,23 +125,28 @@ service:
     logs:
       level: info
     metrics:
-      address: 0.0.0.0:8888
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
 
   pipelines:
     # Traces Pipeline
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, resourcedetection, resource, filter, batch]
-      exporters: [elasticsearch, debug]
+      processors: [memory_limiter, resource_detection, resource, filter]
+      exporters: [otlp_grpc/apm, debug]
 
-    # Metrics Pipeline (elasticsearch exporter doesn't support metrics in this version)
+    # Metrics Pipeline
     metrics:
-      receivers: [otlp, hostmetrics, prometheus]
-      processors: [memory_limiter, resourcedetection, resource, batch]
-      exporters: [debug]
+      receivers: [otlp, host_metrics, prometheus]
+      processors: [memory_limiter, resource_detection, resource]
+      exporters: [elasticsearch, debug]
 
     # Logs Pipeline
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, resourcedetection, resource, batch]
+      processors: [memory_limiter, resource_detection, resource]
       exporters: [elasticsearch, debug]

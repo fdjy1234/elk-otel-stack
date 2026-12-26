@@ -1,37 +1,24 @@
 # =============================================================================
 # Filebeat Configuration - Docker Log Collection
 # =============================================================================
-filebeat.inputs:
-  # Docker container logs
-  - type: container
-    paths:
-      - "/var/lib/docker/containers/*/*.log"
-    processors:
-      - add_docker_metadata:
-          host: "unix:///var/run/docker.sock"
-      - decode_json_fields:
-          fields: ["message"]
-          process_array: false
-          max_depth: 3
-          target: "json"
-          overwrite_keys: true
-          add_error_key: true
-
-# Autodiscover - Automatically discover Docker containers
+# Autodiscover - one filestream input per running Docker container
 filebeat.autodiscover:
   providers:
     - type: docker
       hints.enabled: true
       hints.default_config:
-        type: container
+        type: filestream
+        id: container-${data.container.id}
+        prospector.scanner.symlinks: true
+        parsers:
+          - container: ~
         paths:
-          - /var/lib/docker/containers/${data.docker.container.id}/*.log
+          - /var/lib/docker/containers/${data.container.id}/*.log
 
-# Output to Logstash
+# Output to Logstash (which parses JSON messages)
 output.logstash:
   hosts: ["logstash:5044"]
   bulk_max_size: 1024
-  loadbalance: true
 
 # Processors
 processors:
@@ -44,7 +31,3 @@ processors:
 logging.level: info
 logging.to_files: false
 logging.to_stderr: true
-
-# Monitoring
-monitoring:
-  enabled: false

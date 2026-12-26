@@ -3,7 +3,7 @@
 # =============================================================================
 
 # Stage 1: Build
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy project file and restore dependencies
@@ -15,19 +15,19 @@ COPY . .
 RUN dotnet publish -c Release -o /app/publish --no-restore
 
 # Stage 2: Runtime
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
-# Create non-root user for security
-RUN groupadd -r appuser && useradd -r -g appuser appuser
+# HTTP client for the healthcheck (the runtime image has none)
+COPY --from=busybox:1.37-musl /bin/busybox /bin/wget
 
 COPY --from=build /app/publish .
 
-# Set environment variables
-ENV ASPNETCORE_URLS=http://+:8080
+# Set environment variables (the port is set in appsettings.json)
 ENV DOTNET_EnableDiagnostics=0
 
 EXPOSE 8080
 
-USER appuser
+# Non-root user built into the base image
+USER $APP_UID
 ENTRYPOINT ["dotnet", "SampleApi.dll"]

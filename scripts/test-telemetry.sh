@@ -2,14 +2,22 @@
 # =============================================================================
 # ELK + OpenTelemetry Stack - Send Test Telemetry
 # =============================================================================
-# Sends sample traces, metrics, and logs to verify the stack is working
+# Sends a trace, a metric and a log, then checks that Elasticsearch stored them.
+# Exits non-zero if anything fails.
 # =============================================================================
 set -euo pipefail
 
-OTEL_HTTP_ENDPOINT="${OTEL_HTTP_ENDPOINT:-http://localhost:4318}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$(dirname "$SCRIPT_DIR")"
+source "$SCRIPT_DIR/load-env.sh"
+FAILED=0
+
+OTEL_HTTP_ENDPOINT="${OTEL_HTTP_ENDPOINT:-http://localhost:${OTEL_HTTP_PORT:-4318}}"
 TRACE_ID=$(openssl rand -hex 16 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(16))" 2>/dev/null || echo "$(date +%s%N | md5sum | head -c 32)")
 SPAN_ID=$(openssl rand -hex 8 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(8))" 2>/dev/null || echo "$(date +%s%N | md5sum | head -c 16)")
-TIMESTAMP_NS=$(date +%s)000000000
+TIMESTAMP_S=$(date +%s)
+TIMESTAMP_NS=${TIMESTAMP_S}000000000
+END_TIMESTAMP_NS=${TIMESTAMP_S}500000000
 
 echo "============================================="
 echo " Sending Test Telemetry Data"
@@ -19,7 +27,7 @@ echo " Trace ID: $TRACE_ID"
 echo ""
 
 # Test 1: Send a trace
-echo -n "[1/3] Sending test trace... "
+echo -n "[1/6] Sending test trace... "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/traces" \
   -H "Content-Type: application/json" \
@@ -43,7 +51,7 @@ HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
           \"name\": \"test-operation\",
           \"kind\": 2,
           \"startTimeUnixNano\": \"$TIMESTAMP_NS\",
-          \"endTimeUnixNano\": \"${TIMESTAMP_NS%000}500000000\",
+          \"endTimeUnixNano\": \"$END_TIMESTAMP_NS\",
           \"attributes\": [
             {\"key\": \"http.method\", \"value\": {\"stringValue\": \"GET\"}},
             {\"key\": \"http.url\", \"value\": {\"stringValue\": \"http://example.com/api/test\"}},
@@ -53,16 +61,17 @@ HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
         }]
       }]
     }]
-  }")
+  }") || true  # connection errors report HTTP 000
 
 if [[ "$HTTP_STATUS" == "200" ]]; then
     echo "OK (HTTP $HTTP_STATUS)"
 else
     echo "FAILED (HTTP $HTTP_STATUS)"
+    FAILED=1
 fi
 
 # Test 2: Send a metric
-echo -n "[2/3] Sending test metric... "
+echo -n "[2/6] Sending test metric... "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/metrics" \
   -H "Content-Type: application/json" \
@@ -87,7 +96,8 @@ HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
               \"timeUnixNano\": \"$TIMESTAMP_NS\",
               \"asInt\": \"42\",
               \"attributes\": [
-                {\"key\": \"http.method\", \"value\": {\"stringValue\": \"GET\"}}
+                {\"key\": \"http.method\", \"value\": {\"stringValue\": \"GET\"}},
+                {\"key\": \"test.run\", \"value\": {\"stringValue\": \"$TRACE_ID\"}}
               ]
             }],
             \"aggregationTemporality\": 2,
@@ -96,16 +106,17 @@ HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
         }]
       }]
     }]
-  }")
+  }") || true  # connection errors report HTTP 000
 
 if [[ "$HTTP_STATUS" == "200" ]]; then
     echo "OK (HTTP $HTTP_STATUS)"
 else
     echo "FAILED (HTTP $HTTP_STATUS)"
+    FAILED=1
 fi
 
 # Test 3: Send a log
-echo -n "[3/3] Sending test log...    "
+echo -n "[3/6] Sending test log...    "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/logs" \
   -H "Content-Type: application/json" \
@@ -134,17 +145,42 @@ HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
         }]
       }]
     }]
-  }")
+  }") || true  # connection errors report HTTP 000
 
 if [[ "$HTTP_STATUS" == "200" ]]; then
     echo "OK (HTTP $HTTP_STATUS)"
 else
     echo "FAILED (HTTP $HTTP_STATUS)"
+    FAILED=1
 fi
+
+# Tests 4-6: each signal must become searchable in Elasticsearch
+check_stored() { # label index field
+    echo -n "$1"
+    for _ in $(seq 30); do
+        if curl -s -u "elastic:$ELASTIC_PASSWORD" \
+            "http://localhost:${ELASTICSEARCH_PORT:-9200}/$2/_count" \
+            -H "Content-Type: application/json" \
+            -d "{\"query\":{\"term\":{\"$3\":\"$TRACE_ID\"}}}" | grep -q '"count":[1-9]'; then
+            echo "OK"
+            return
+        fi
+        sleep 2
+    done
+    echo "FAILED (not found in $2 after 60s)"
+    FAILED=1
+}
+check_stored "[4/6] Trace stored...  " "traces-apm*" "trace.id"
+check_stored "[5/6] Metric stored... " "metrics-*.otel-*" "attributes.test.run"
+check_stored "[6/6] Log stored...    " "logs-*.otel-*" "trace_id"
 
 echo ""
 echo "============================================="
-echo " Test telemetry sent!"
-echo " Check Kibana at http://localhost:5601"
-echo " Look for indices: otel-traces-*, otel-metrics-*, otel-logs-*"
+if [[ "$FAILED" -eq 0 ]]; then
+    echo " All telemetry was sent and stored."
+    echo " Kibana: http://localhost:${KIBANA_PORT:-5601} (Observability > APM, or Discover)"
+else
+    echo " Some checks FAILED."
+fi
 echo "============================================="
+exit "$FAILED"

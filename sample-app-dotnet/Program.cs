@@ -270,7 +270,7 @@ app.MapGet("/error", () =>
     catch (Exception ex)
     {
         activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-        activity?.RecordException(ex);
+        activity?.AddException(ex);
         logger.LogError(ex, "Error in endpoint: {ErrorType}", ex.GetType().Name);
 
         return Results.Problem(
