@@ -40,36 +40,24 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     fi
 fi
 
-# Load environment
-if [[ -f .env ]]; then
-    echo "Loading environment from .env"
-else
-    echo "WARNING: .env file not found. Using defaults."
+# Load environment (.env, then .env.local if present)
+source "$SCRIPT_DIR/load-env.sh"
+echo "Loading environment from $COMPOSE_ENV_FILES"
+
+# Start everything and wait until every healthcheck passes
+echo ""
+echo "Starting services and waiting for them to become healthy (a few minutes)..."
+if ! docker compose up -d --wait --wait-timeout 600; then
+    echo ""
+    echo "ERROR: not every service became healthy:"
+    docker compose ps -a
+    echo "Inspect with: docker compose logs <service>"
+    exit 1
 fi
-
-# Start services
-echo ""
-echo "Starting Elasticsearch..."
-docker compose up -d elasticsearch
-echo "Waiting for Elasticsearch to be healthy..."
-until docker compose exec -T elasticsearch curl -s -u "elastic:${ELASTIC_PASSWORD:-ChangeMeToASecurePassword\!}" http://localhost:9200/_cluster/health 2>/dev/null | grep -q '"status"'; do
-    printf '.'
-    sleep 5
-done
-echo " OK"
-
-echo ""
-echo "Running setup container..."
-docker compose up setup
-echo "Setup completed."
-
-echo ""
-echo "Starting remaining services..."
-docker compose up -d logstash kibana otel-collector filebeat
 
 echo ""
 echo "============================================="
-echo " All services started!"
+echo " All services are healthy!"
 echo "============================================="
 echo ""
 echo " Endpoints:"
@@ -78,13 +66,14 @@ echo "  - Kibana         : http://localhost:${KIBANA_PORT:-5601}"
 echo "  - OTEL gRPC      : localhost:${OTEL_GRPC_PORT:-4317}"
 echo "  - OTEL HTTP      : http://localhost:${OTEL_HTTP_PORT:-4318}"
 echo "  - Logstash Beats : localhost:${LOGSTASH_PORT_BEATS:-5044}"
-echo "  - Logstash HTTP  : localhost:${LOGSTASH_PORT_HTTP:-5000}"
+echo "  - Logstash Syslog: localhost:${LOGSTASH_PORT_SYSLOG:-5000} (TCP/UDP)"
+echo "  - Logstash JSON  : http://localhost:${LOGSTASH_PORT_JSON:-8081}"
 echo "  - OTEL Health    : http://localhost:${OTEL_HEALTH_PORT:-13133}"
 echo "  - OTEL zPages    : http://localhost:${OTEL_ZPAGES_PORT:-55679}"
 echo ""
 echo " Credentials:"
 echo "  - Username: elastic"
-echo "  - Password: (see .env ELASTIC_PASSWORD)"
+echo "  - Password: (ELASTIC_PASSWORD in .env or .env.local)"
 echo ""
 echo " Run 'docker compose logs -f' to monitor logs"
 echo "============================================="

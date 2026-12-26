@@ -13,9 +13,10 @@ from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.resources import Resource, SERVICE_NAME, SERVICE_VERSION
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
 
 import logging
 import time
@@ -65,8 +66,8 @@ def setup_logging():
     return logger
 
 
-def simulate_request(tracer, meter, logger):
-    """Simulate an HTTP request with tracing, metrics, and logging."""
+def create_instruments(meter):
+    """Create each metric instrument once; they are reused for every request."""
     request_counter = meter.create_counter(
         "http.server.request.count",
         description="Total HTTP requests",
@@ -77,7 +78,11 @@ def simulate_request(tracer, meter, logger):
         description="HTTP request duration",
         unit="ms",
     )
+    return request_counter, request_duration
 
+
+def simulate_request(tracer, request_counter, request_duration, logger):
+    """Simulate an HTTP request with tracing, metrics, and logging."""
     endpoints = ["/api/users", "/api/orders", "/api/products", "/api/health"]
     methods = ["GET", "POST", "PUT", "DELETE"]
     status_codes = [200, 200, 200, 201, 400, 404, 500]
@@ -136,12 +141,13 @@ def main():
     tracer = setup_tracing()
     meter = setup_metrics()
     logger = setup_logging()
+    request_counter, request_duration = create_instruments(meter)
 
     logger.info("Application started - sending telemetry data")
 
     try:
         while True:
-            simulate_request(tracer, meter, logger)
+            simulate_request(tracer, request_counter, request_duration, logger)
             time.sleep(random.uniform(0.5, 2.0))
     except KeyboardInterrupt:
         logger.info("Application stopped by user")

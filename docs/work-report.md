@@ -4,6 +4,8 @@
 **專案**: elk-otel-stack  
 **位置**: `C:\Users\fdjy1\projects\elk-otel-stack`
 
+> **2026-12-26 更新**：本報告為初版紀錄。版本、索引名稱與 metrics 儲存方式已變更，現況請見 [README](../README.md)。
+
 ---
 
 ## 一、專案目標

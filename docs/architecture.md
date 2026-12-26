@@ -12,7 +12,7 @@
 | 決策 | 選擇 | 理由 |
 |------|------|------|
 | 遙測協定 | OpenTelemetry (OTLP) | 廠商中立的開放標準，CNCF 畢業專案 |
-| 搜尋引擎 | Elasticsearch 8.x | 成熟穩定、全文搜尋能力強 |
+| 搜尋引擎 | Elasticsearch 9.x | 成熟穩定、全文搜尋能力強 |
 | 資料處理 | Logstash + OTEL Collector | Logstash 處理傳統日誌、OTEL 處理遙測資料 |
 | 視覺化 | Kibana | 與 Elasticsearch 原生整合 |
 | 日誌收集 | Filebeat | 輕量級、Docker 整合佳 |
@@ -30,18 +30,18 @@ Receivers → Processors → Exporters
 
 **Receivers (接收器)**:
 - `otlp`: 接收 gRPC (:4317) 和 HTTP (:4318) 格式的 OTLP 資料
-- `hostmetrics`: 收集主機層級指標
+- `host_metrics`: 收集主機層級指標
 - `prometheus`: 抓取 Prometheus 格式指標
 
 **Processors (處理器)**:
-- `batch`: 批次處理以提升效率
 - `memory_limiter`: 防止記憶體溢出 (OOM)
-- `resourcedetection`: 自動偵測環境資訊
-- `resource`: 添加自訂屬性
+- `resource_detection`: 自動偵測環境資訊
+- `resource`: 應用程式未設定時補上預設屬性
 - `filter`: 過濾不需要的資料 (例如 health check)
 
 **Exporters (匯出器)**:
-- `elasticsearch`: 直接寫入 ES (traces, metrics, logs)
+- `elasticsearch`: 直接寫入 ES (metrics, logs)
+- `otlp_grpc/apm`: 將 traces 送至 APM Server，供 Kibana APM 使用
 - `debug`: 除錯輸出
 
 ### 2.2 Elasticsearch
@@ -49,16 +49,17 @@ Receivers → Processors → Exporters
 作為資料儲存與搜尋引擎：
 
 **索引結構**:
-- `otel-traces-*`: OpenTelemetry 追蹤資料
-- `otel-metrics-*`: OpenTelemetry 指標資料
-- `otel-logs-*`: OpenTelemetry 日誌資料
-- `logs-beats-*`: Filebeat 收集的日誌
-- `logs-syslog-*`: Syslog 日誌
-- `logs-application-*`: 應用程式日誌
+- `traces-apm-default`: OpenTelemetry 追蹤資料
+- `metrics-*.otel-default`: OpenTelemetry 指標資料
+- `logs-*.otel-default`: OpenTelemetry 日誌資料
+- `logs-beats-default`: Filebeat 收集的日誌
+- `logs-syslog-default`: Syslog 日誌
+- `logs-application-default`: 應用程式日誌
 
 **ILM 生命週期管理**:
 - Hot → Warm → Delete 三階段管理
 - 自動 rollover 防止單一索引過大
+- 透過 `logs@custom`、`metrics@custom`、`traces@custom` 套用到所有 data stream
 
 ### 2.3 Logstash
 
@@ -90,8 +91,9 @@ Receivers → Processors → Exporters
 ```
 App (OTLP SDK) 
   → OTEL Collector (:4317/:4318)
-    → Processors (batch, filter, enrich)
-      → Elasticsearch (otel-traces-*, otel-metrics-*, otel-logs-*)
+    → Processors (filter, enrich)
+      ├─ metrics, logs → Elasticsearch (metrics-*.otel-default, logs-*.otel-default)
+      └─ traces → APM Server → Elasticsearch (traces-apm-default)
 ```
 
 ### 3.2 Docker 容器日誌
@@ -100,7 +102,7 @@ Docker containers
   → Filebeat (autodiscover)
     → Logstash (:5044 beats input)
       → Filter (JSON parse, enrichment)
-        → Elasticsearch (logs-beats-*)
+        → Elasticsearch (logs-beats-default)
 ```
 
 ### 3.3 Syslog 日誌
@@ -108,7 +110,7 @@ Docker containers
 Network devices / Servers
   → Logstash (:5000 TCP/UDP)
     → Filter (grok parse, timestamp)
-      → Elasticsearch (logs-syslog-*)
+      → Elasticsearch (logs-syslog-default)
 ```
 
 ## 4. 網路架構
@@ -116,7 +118,8 @@ Network devices / Servers
 ```
 elk-otel-net (172.28.0.0/16)
 ├── elasticsearch:9200, 9300
-├── logstash:5044, 5000, 9600
+├── logstash:5044, 5000, 8080 (主機 8081), 9600
+├── apm-server:8200 (internal)
 ├── kibana:5601
 ├── otel-collector:4317, 4318, 13133, 55679, 8888
 └── filebeat (internal)

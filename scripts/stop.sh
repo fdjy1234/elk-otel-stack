@@ -10,7 +10,8 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_DIR"
 
 echo "Stopping ELK + OpenTelemetry Stack..."
-docker compose down
+source "$SCRIPT_DIR/load-env.sh"
+docker compose down --remove-orphans
 
 echo ""
 echo "All services stopped."
