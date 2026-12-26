@@ -19,6 +19,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# .NET build output
+# .NET build artifacts
 bin/
 obj/
+
