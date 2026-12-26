@@ -68,7 +68,7 @@ jobs:
         run: ./scripts/test-telemetry.sh
       - name: Sample apps and container logs reach Elasticsearch
         run: |
-          curl -sSf http://localhost:8080/products
+          curl -sSf http://localhost:8080/products; echo
           wait_for() { # label path query
             for _ in $(seq 30); do
               if curl -s -G -u 'elastic:Ci-Only!Password' "http://localhost:9200/$2/_count" --data-urlencode "q=$3" | grep -q '"count":[1-9]'; then

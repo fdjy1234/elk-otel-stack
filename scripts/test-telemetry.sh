@@ -158,10 +158,11 @@ fi
 check_stored() { # label index field
     echo -n "$1"
     for _ in $(seq 30); do
-        if curl -s -u "elastic:$ELASTIC_PASSWORD" \
+        response=$(curl -s -u "elastic:$ELASTIC_PASSWORD" \
             "http://localhost:${ELASTICSEARCH_PORT:-9200}/$2/_count" \
             -H "Content-Type: application/json" \
-            -d "{\"query\":{\"term\":{\"$3\":\"$TRACE_ID\"}}}" | grep -q '"count":[1-9]'; then
+            -d "{\"query\":{\"term\":{\"$3\":\"$TRACE_ID\"}}}") || true
+        if grep -q '"count":[1-9]' <<< "$response"; then
             echo "OK"
             return
         fi

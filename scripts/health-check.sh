@@ -6,7 +6,7 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$(dirname "$SCRIPT_DIR")"
+cd "$(dirname "$SCRIPT_DIR")" || exit 1
 source "$SCRIPT_DIR/load-env.sh"
 
 ES_URL="http://localhost:${ELASTICSEARCH_PORT:-9200}"
@@ -15,7 +15,7 @@ FAILED=0
 check() { # name expected-text curl-args...
     local name=$1 expected=$2; shift 2
     printf '%-17s' "[$name]"
-    if curl -s -m 10 "$@" | grep -q "$expected"; then
+    if grep -q "$expected" <<< "$(curl -s -m 10 "$@")"; then
         echo "OK"
     else
         echo "FAILED"
