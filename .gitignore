@@ -24,3 +24,5 @@ bin/
 obj/
 App_Data/
 
+# Node.js
+node_modules/

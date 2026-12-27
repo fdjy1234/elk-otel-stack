@@ -26,7 +26,7 @@ COPY --from=build /app/publish .
 # Logs wait here while the platform is unreachable; only the application may write to it
 RUN install -d -m 0700 -o $APP_UID /app/App_Data
 
-# Set environment variables (the port is set in appsettings.json)
+# Set environment variables (the applications listen on 8080)
 ENV DOTNET_EnableDiagnostics=0
 ENV APP_DLL=${PROJECT}.dll
 

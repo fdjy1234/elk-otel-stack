@@ -10,6 +10,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppLogging.Hosting", "sampl
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppLogging.Hosting.Tests", "sample-app-dotnet\AppLogging.Hosting.Tests\AppLogging.Hosting.Tests.csproj", "{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleRazorPages", "sample-app-dotnet\SampleRazorPages\SampleRazorPages.csproj", "{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,6 +30,10 @@ Global
 		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -36,6 +42,7 @@ Global
 		{AB3E5723-5CE7-41E1-289D-8948EFFAF80D} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
 		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
 		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
+		{D9A6C3B1-8F27-4E5A-B0C4-6E1F92A7D358} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {FE76D54E-C675-4E14-8592-6A807A0F9B92}

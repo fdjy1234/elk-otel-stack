@@ -1,0 +1,36 @@
+@page
+@using System.Diagnostics
+@model IndexModel
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Razor Pages log 範例</title>
+    <style>
+        body { overflow-wrap: anywhere; }
+        button { min-height: 2.75rem; margin: 0 0.25rem 0.5rem 0; }
+    </style>
+</head>
+<body>
+    <form method="post">
+        <h1>Razor Pages log 範例</h1>
+        <p>目前使用者：<span id="current-user">@(User.Identity?.IsAuthenticated == true ? User.Identity.Name : "（未登入）")</span></p>
+        <p>
+            <button id="sign-in" asp-page-handler="SignIn">以 demo.user 登入</button>
+            <button id="sign-out" asp-page-handler="SignOut">登出</button>
+        </p>
+        <p>
+            <button id="create-order" asp-page-handler="CreateOrder">建立訂單（Information）</button>
+            <button id="low-stock" asp-page-handler="LowStock">庫存不足（Warning）</button>
+            <button id="find-products" asp-page-handler="FindProducts">查詢商品（呼叫 API）</button>
+            <button id="fail" asp-page-handler="Fail">未處理的錯誤（Error）</button>
+        </p>
+        @if (Model.Result is not null)
+        {
+            <p><span id="result">@Model.Result</span>，trace.id：<span id="trace-id">@Activity.Current?.TraceId.ToString()</span></p>
+        }
+    </form>
+</body>
+</html>

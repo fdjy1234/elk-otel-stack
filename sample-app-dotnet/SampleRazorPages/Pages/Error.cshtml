@@ -1,0 +1,22 @@
+@page
+@using System.Diagnostics
+@* The request that failed is run again for this page, whatever its method *@
+@attribute [Microsoft.AspNetCore.Mvc.IgnoreAntiforgeryToken]
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>發生錯誤</title>
+    <style>
+        body { overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+    <h1>發生錯誤</h1>
+    <p>系統無法完成這次操作，請稍後再試。回報問題時請附上下面的 trace.id。</p>
+    <p>trace.id：<span id="trace-id">@Activity.Current?.TraceId.ToString()</span></p>
+    <p><a href="/">回首頁</a></p>
+</body>
+</html>
