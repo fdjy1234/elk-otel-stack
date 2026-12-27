@@ -26,7 +26,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     private static readonly PathString[] BlazorPaths = [CircuitPath, "/_framework"];
 
     public static bool IsQuiet(PathString path) =>
-        HealthPaths.Contains(path) || BlazorPaths.Any(quiet => path.StartsWithSegments(quiet));
+        HealthPaths.Contains(new PathString(path.Value?.TrimEnd('/'))) || BlazorPaths.Any(quiet => path.StartsWithSegments(quiet));
 
     /// <summary>Whether this request is a circuit's own connection, and so not about any page.</summary>
     public static bool IsCircuitConnection(HttpContext context) =>
@@ -104,11 +104,12 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         }
     }
 
-    // The application turned the exception into an answer such as 404, usually in an IExceptionHandler: no fault. An
-    // error page is for faults, whatever its status. It is known by its endpoint: the exception handler clears that
-    // of the request that failed, and only passing the request on to a page sets a new one.
+    // The application turned the exception into an answer such as 404, usually in an IExceptionHandler: no fault. Only
+    // 4xx says so; some applications answer real failures with 200 or a redirect. An error page is for faults,
+    // whatever its status. It is known by its endpoint: the exception handler clears that of the request that failed,
+    // and only passing the request on to a page sets a new one.
     private static bool IsExpected(HttpContext context) =>
-        context.Response.StatusCode < 500 && context.GetEndpoint() is null;
+        context.Response.StatusCode is >= 400 and < 500 && context.GetEndpoint() is null;
 
     // The tracing instrumentation records only what nothing handled. The developer exception page is both: it
     // answers the request, and reports the exception as unhandled, so that one is on the span already.

@@ -44,6 +44,7 @@ public sealed class RequestLogTests
     [InlineData("/health")]
     [InlineData("/health/live")]
     [InlineData("/health/ready")]
+    [InlineData("/health/")]
     [InlineData("/_blazor")]
     [InlineData("/_blazor/negotiate")]
     [InlineData("/_framework/blazor.web.js")]
@@ -163,7 +164,7 @@ public sealed class RequestLogTests
     [Theory]
     [InlineData(404)]
     [InlineData(409)]
-    public async Task Exception_answered_below_500_is_a_warning(int status)
+    public async Task Exception_answered_with_4xx_is_a_warning(int status)
     {
         var (app, logs) = Create(builder => builder.Services
             .AddSingleton(new HandlerSwitch { On = true, Status = status }).AddExceptionHandler<Handler>());
@@ -181,6 +182,27 @@ public sealed class RequestLogTests
         Assert.Contains("no such order", warning.FormattedMessage);
         Assert.DoesNotContain("unhandled", warning.FormattedMessage, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(status, Attributes(Assert.Single(logs, IsRequestLog))["http.response.status_code"]);
+    }
+
+    // Some applications answer every failure with 200 and a code in the body, or redirect to an error page
+    [Theory]
+    [InlineData(200)]
+    [InlineData(302)]
+    public async Task Exception_answered_as_if_nothing_failed_stays_an_error(int status)
+    {
+        var (app, logs) = Create(builder => builder.Services
+            .AddSingleton(new HandlerSwitch { On = true, Status = status }).AddExceptionHandler<Handler>());
+        await using (app)
+        {
+            app.UseExceptionHandler(_ => { });
+            app.MapGet("/orders", string () => throw new InvalidOperationException("boom"));
+            await app.StartAsync(Cancellation);
+            Assert.Equal(status, (int)(await app.GetTestClient().GetAsync("/orders", Cancellation)).StatusCode);
+            await app.RequestCompleted();
+        }
+
+        var error = Assert.Single(logs, r => r.Exception is not null);
+        Assert.Equal((LogLevel.Error, "Unhandled exception: boom"), (error.LogLevel, error.FormattedMessage));
     }
 
     // The page answers for a failure, whatever its status

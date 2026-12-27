@@ -177,6 +177,8 @@ builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter
 不記錄請求的網址：`/health`、`/health/live`、`/health/ready`，以及 Blazor 自己用的 `/_blazor`、`/_framework`。
 `/health/claims` 之類的其他網址照常記錄。
 
+程式用 `IExceptionHandler` 等方式把例外轉成 4xx 回應（例如 404）時，記為 `Warning`；其他未處理的例外記為 `Error`。
+
 ## 共同欄位
 
 和 .NET Framework 的系統相同，定義在[共同欄位表](../sample-app-netframework/README.md#共同欄位)。
@@ -189,7 +191,7 @@ builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter
 
 - 單次工作通常不到 60 秒就結束，所以結束前要呼叫 `SendBufferedLogsAsync`（寫法見[背景程式](#背景程式)）：
   有先前留下的 log 且平台連得上時，最多等 70 秒讓它們送完；沒有呼叫，那些 log 不會補送。
-- 暫存依平台位址分開存放，更改 `Endpoint` 後，舊位址留下的 log 不會補送。
+- 暫存依平台位址分開存放，更改 `Endpoint` 後，舊位址留下的 log 不會補送，單次工作在接下來兩天內每次會多等約 70 秒。
 - 暫存超過 2 天的資料會丟棄。log、追蹤、指標各最多暫存 50 MB，滿了以後新的資料不再暫存。
 
 啟動時看到 `Log buffer directory is not writable`，表示沒有暫存：程式照常執行，但停機期間的 log 會遺失。
@@ -237,7 +239,7 @@ Blazor：
 
 其他：
 
-- `UseSerilog()` 會取代內建的 log 機制，不論順序，log 都不會送到平台。
+- `UseSerilog()` 會取代內建的 log 機制，不論順序，log 預設都不會送到平台。
 - 啟動時若發現 `ClearProviders()` 放在 `AddAppLog()` 之後，或內建的 `LoggerFactory` 被換掉（例如 `UseSerilog()`），
   會在標準錯誤輸出提醒，程式照常執行。
 - 主控台輸出開啟 `IncludeScopes` 時，不再顯示 `SpanId`、`TraceId`。
