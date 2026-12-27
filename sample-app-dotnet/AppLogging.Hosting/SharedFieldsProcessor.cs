@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry;
@@ -6,18 +7,32 @@ using OpenTelemetry.Logs;
 namespace AppLogging.Hosting;
 
 /// <summary>
-/// Adds the request and user fields to every log written while handling a request, and the app.* fields of the
-/// scopes around any log. What the message itself names is left as it is.
+/// Adds the request and user fields to every log written while handling a request, the page and user fields to
+/// every log written in a Blazor circuit, and the app.* fields of the scopes around any log. What the message
+/// itself names is left as it is.
 /// </summary>
 internal sealed class SharedFieldsProcessor(IHttpContextAccessor accessor, IExternalScopeProvider scopes)
     : BaseProcessor<LogRecord>
 {
+    private const string CircuitHostCategory = "Microsoft.AspNetCore.Components.Server.Circuits.CircuitHost";
+
     // Runs on the thread that wrote the log, so the request and the scopes are that log's own
     public override void OnEnd(LogRecord record)
     {
         var shared = new Dictionary<string, object?>();
         AddScopeFields(shared);
-        AddRequestFields(shared);
+        if (CircuitFields.Current.Value is { } circuit)
+        {
+            AddCircuitFields(shared, circuit);
+            if (CircuitFields.Event.Value is { } activity)
+            {
+                ConnectToEvent(record, activity);
+            }
+        }
+        else
+        {
+            AddRequestFields(shared);
+        }
 
         // Each name once, and what the message says comes first
         var fields = new List<KeyValuePair<string, object?>>();
@@ -49,6 +64,39 @@ internal sealed class SharedFieldsProcessor(IHttpContextAccessor accessor, IExte
                 }
             },
             fields);
+
+    // Neither a method nor a client address: there is no request behind what happens in a circuit
+    private static void AddCircuitFields(Dictionary<string, object?> fields, CircuitFields circuit)
+    {
+        if (circuit.Path is { } path)
+        {
+            fields["url.path"] = path;
+        }
+        if (circuit.UserId is { } user)
+        {
+            fields["user.id"] = user;
+        }
+    }
+
+    private static void ConnectToEvent(LogRecord record, Activity activity)
+    {
+        // Once the event's activity has ended, that of the SignalR call which brought the event is current again,
+        // if there is one. Any other was started by the event's handler, and is right.
+        if (Activity.Current is null or { Source.Name: "Microsoft.AspNetCore.SignalR.Server" })
+        {
+            record.TraceId = activity.TraceId;
+            record.SpanId = activity.SpanId;
+            record.TraceFlags = activity.ActivityTraceFlags;
+        }
+
+        // For the platform's error view, as with requests and jobs. Blazor gives the exception to its log only,
+        // after the activity has ended; the exporter sends activities in batches, so it is still in time.
+        if (record is { CategoryName: CircuitHostCategory, LogLevel: LogLevel.Error, Exception: { } error }
+            && !activity.Events.Any(e => e.Name == "exception"))
+        {
+            activity.AddException(error);
+        }
+    }
 
     private void AddRequestFields(Dictionary<string, object?> fields)
     {

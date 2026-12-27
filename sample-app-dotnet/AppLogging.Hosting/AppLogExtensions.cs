@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,7 +42,10 @@ public static class AppLogExtensions
             .AddFilter<OpenTelemetryLoggerProvider>(
                 "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None)
             .AddFilter<OpenTelemetryLoggerProvider>(
-                "Microsoft.AspNetCore.Diagnostics.DeveloperExceptionPageMiddleware", LogLevel.None);
+                "Microsoft.AspNetCore.Diagnostics.DeveloperExceptionPageMiddleware", LogLevel.None)
+            // Reports what goes wrong in a Blazor page as a warning, just before CircuitHost does as an error
+            .AddFilter<OpenTelemetryLoggerProvider>(
+                "Microsoft.AspNetCore.Components.Server.Circuits.RemoteRenderer", LogLevel.None);
         // The server reports the exceptions that leave the application; those already logged are dropped
         foreach (var category in ServerDuplicateLog.Categories)
         {
@@ -59,6 +63,7 @@ public static class AppLogExtensions
         builder.Services.AddSingleton<IExternalScopeProvider, LoggerExternalScopeProvider>();
         builder.Services.AddTransient<IStartupFilter, RequestLogStartupFilter>();
         builder.Services.AddSingleton<JobRunner>();
+        builder.Services.AddScoped<CircuitHandler, CircuitFields>(); // one per circuit; unused without Blazor
 
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
@@ -81,6 +86,9 @@ public static class AppLogExtensions
                 })
             .WithTracing(tracing => tracing
                 .AddSource(JobRunner.SourceName)
+                // Blazor: each event in a page is a trace of its own
+                .AddSource("Microsoft.AspNetCore.Components", "Microsoft.AspNetCore.Components.Server.Circuits")
+                .AddProcessor<CircuitEventProcessor>()
                 .AddAspNetCoreInstrumentation(aspNetCore =>
                 {
                     aspNetCore.Filter = context => !RequestLogMiddleware.IsQuiet(context.Request.Path);
@@ -93,6 +101,10 @@ public static class AppLogExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation()
+                .AddMeter(
+                    "Microsoft.AspNetCore.Components",
+                    "Microsoft.AspNetCore.Components.Lifecycle",
+                    "Microsoft.AspNetCore.Components.Server.Circuits")
                 .AddOtlpExporter(exporter => Configure(exporter, settings, "v1/metrics")));
 
         if (settings.BufferError != null)

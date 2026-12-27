@@ -71,3 +71,37 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  sample-dotnet-blazor:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+      args:
+        PROJECT: SampleBlazor
+    container_name: sample-dotnet-blazor
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    hostname: sample-dotnet-blazor
+    restart: unless-stopped
+    ports:
+      - "8092:8080"
+    environment:
+      - AppLog__ServiceName=sample-dotnet-blazor
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
+      - SampleApi__BaseUrl=http://sample-dotnet-api:8080
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - elk-otel-net
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="/" />
+    <link rel="icon" href="data:," />
+    <title>Blazor log 範例</title>
+    <style>
+        body { overflow-wrap: anywhere; }
+        button { min-height: 2.75rem; margin: 0 0.25rem 0.5rem 0; }
+        form { display: inline; }
+        #blazor-error-ui { display: none; border-top: 1px solid; padding: 0.5rem 0; }
+    </style>
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    @* Blazor shows this after an unhandled exception; the page no longer responds then *@
+    <div id="blazor-error-ui" role="alert">
+        發生錯誤，系統無法完成這次操作。請<a href="/" class="reload">重新載入</a>頁面後再試。
+    </div>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+</html>
