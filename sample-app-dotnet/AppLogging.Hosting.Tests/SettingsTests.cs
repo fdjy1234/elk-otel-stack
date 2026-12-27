@@ -59,6 +59,20 @@ public sealed class SettingsTests : IDisposable
         Assert.Contains("development、staging、production", e.Message);
     }
 
+    // "collector:4318" parses as an address with the scheme "collector"
+    [Theory]
+    [InlineData("collector:4318")]
+    [InlineData("localhost")]
+    [InlineData("/v1")]
+    [InlineData("ftp://collector")]
+    public void Endpoint_that_is_not_http_stops_startup(string value)
+    {
+        var e = Assert.Throws<InvalidOperationException>(
+            () => Load(("AppLog:ServiceName", "orders"), ("AppLog:Endpoint", value)));
+
+        Assert.Contains("AppLog:Endpoint", e.Message);
+    }
+
     [Fact]
     public async Task Unwritable_buffer_does_not_stop_startup()
     {

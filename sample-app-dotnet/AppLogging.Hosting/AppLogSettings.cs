@@ -30,7 +30,12 @@ internal sealed record AppLogSettings(
             throw new InvalidOperationException(
                 $"AppLog:Environment 只能是 {string.Join('、', Environments)}，目前是 {environment}");
         }
-        var endpoint = new Uri(Setting("Endpoint") ?? "http://localhost:4318");
+        var address = Setting("Endpoint") ?? "http://localhost:4318";
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var endpoint)
+            || (endpoint.Scheme != Uri.UriSchemeHttp && endpoint.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidOperationException($"AppLog:Endpoint 必須是 http 或 https 的完整網址，目前是 {address}");
+        }
         var minimumLevel = Enum.Parse<LogLevel>(Setting("MinimumLevel") ?? "Information");
 
         var buffer = Path.Combine(contentRoot, Setting("BufferDirectory") ?? Path.Combine("App_Data", "log-buffer"));
