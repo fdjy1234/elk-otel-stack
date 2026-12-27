@@ -11,16 +11,18 @@
 
 ## 執行範例
 
-在專案根目錄執行（改過密碼時，先依[主 README](../README.md)設定 `.env.local`）：
+在專案根目錄執行（改密碼的方式見[主 README](../README.md)）：
 
 ```bash
+# 改過密碼（有 .env.local）時，先執行下一行（拿掉開頭的 #），讓 docker compose 讀它
+# export COMPOSE_ENV_FILES=.env,.env.local
 # 平台和常駐的範例
 docker compose -f docker-compose.yml -f docker-compose.dotnet.yml up -d --build --wait
 # 單次工作；最後加 --fail 可模擬失敗
 docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm --build sample-dotnet-job product-count
 ```
 
-單次工作的結束代碼：0 成功、1 失敗、2 參數錯誤。
+單次工作的結束代碼：0 成功、1 失敗或取消、2 參數錯誤。
 
 到兩個網站按各個按鈕，再到 Kibana（http://localhost:5601）的 Discover，選 `logs-*`，查詢
 `service.name : "sample-dotnet-blazor"`。頁面會顯示該次操作的 `trace.id`，用 `trace.id : "<編號>"`
@@ -77,6 +79,7 @@ app.Run();
 
 ```csharp
 using AppLogging.Hosting;
+using OrderWeb.Components; // App 所在的命名空間，換成自己的專案名稱
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddAppLog();
@@ -89,9 +92,11 @@ app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
 ```
 
-元件裡照常寫 log，每次按鈕操作有自己的 `trace.id`，並帶有頁面網址和登入帳號：
+元件（例如 `Components/Pages/Orders.razor`）裡照常寫 log，每次按鈕操作有自己的 `trace.id`，並帶有頁面網址和登入帳號：
 
 ```razor
+@page "/orders"
+@rendermode InteractiveServer
 @inject ILogger<Orders> Logger
 
 <button @onclick="Create">建立訂單</button>
@@ -121,14 +126,18 @@ await host.StartAsync(); // 沒有啟動的 host，這次執行不會有 trace.i
 var exitCode = 0;
 try
 {
-    await host.Services.GetRequiredService<JobRunner>().RunAsync("nightly-report", async token =>
-    {
-        await Task.Delay(100, token); // 換成實際的工作
-    });
+    await host.Services.GetRequiredService<JobRunner>().RunAsync(
+        "nightly-report",
+        async token =>
+        {
+            await Task.Delay(100, token); // 換成實際的工作，token 要一路傳下去
+        },
+        // Ctrl+C、SIGTERM、docker stop 時取消工作
+        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
 }
 catch (Exception)
 {
-    exitCode = 1; // 原因 JobRunner 已經記下
+    exitCode = 1; // 失敗或取消，JobRunner 已經記下
 }
 
 await host.StopAsync();
