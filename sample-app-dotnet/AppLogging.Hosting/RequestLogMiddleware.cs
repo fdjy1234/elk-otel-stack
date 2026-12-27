@@ -84,7 +84,6 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         }
     }
 
-    // The exception's message is not a field of the log: the exporter already sends it as exception.message
     // A server that fails to start the response logs why, then throws this wrapper at the application
     private static bool WrapsServerReport(HttpContext context, Exception error) =>
         error is ObjectDisposedException { InnerException: { } inner }
@@ -92,6 +91,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         && (ReferenceEquals(inner, reported)
             || inner is AggregateException all && all.InnerExceptions.Any(e => ReferenceEquals(e, reported)));
 
+    // The exception's message is not a field of the log: the exporter already sends it as exception.message
     private void LogError(HttpContext context, Exception error)
     {
         if (WrapsServerReport(context, error))
