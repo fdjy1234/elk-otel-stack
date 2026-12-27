@@ -12,7 +12,8 @@ public sealed class JobRunner(ILogger<JobRunner> logger)
 
     /// <summary>
     /// Runs the work once. Whatever it throws reaches the caller. It counts as canceled only when
-    /// <paramref name="cancellationToken"/> asked for that.
+    /// <paramref name="cancellationToken"/> asked for that. The host must have been started, otherwise a run has
+    /// no trace.
     /// </summary>
     public async Task RunAsync(
         string jobName, Func<CancellationToken, Task> work, CancellationToken cancellationToken = default)
