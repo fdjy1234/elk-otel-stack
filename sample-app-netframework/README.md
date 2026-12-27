@@ -6,6 +6,7 @@
 | `AppLogging.Mvc` | MVC 系統另外加入的套件，記錄被錯誤頁攔下的例外 |
 | `SampleWeb` | 範例網站，含一個 Web Forms 頁面和一個 Web API |
 | `SampleMvc` | MVC 5 範例網站 |
+| `SampleWorker` | 背景程式範例，可當 Windows 服務常駐，也可由工作排程器執行 |
 
 ## 執行範例
 
@@ -16,7 +17,9 @@
 
 頁面會顯示該次操作的 `trace.id`，用它可以查出同一個請求的所有 log。
 
-## 接入自己的系統
+背景程式範例將 `SampleWorker` 設為起始專案，按 F5 就會在主控台視窗執行，系統名稱是 `sample-netframework-worker`。
+
+## 接入網站
 
 需要 .NET Framework 4.8.1 與 IIS 整合式管線。
 
@@ -43,20 +46,54 @@ private static readonly ILogger Log = AppLog.For<OrderPage>();
 Log.LogInformation("Order {app.order_id} created with {app.item_count} items", orderId, count);
 ```
 
+## 接入背景程式
+
+1. 參考 `AppLogging` 專案，在 `App.config` 加入同樣的 `AppLog:` 設定。`~` 代表程式所在的資料夾。
+2. 在 `Main` 開頭呼叫 `AppLog.Start();`，結束前呼叫 `AppLog.Stop();`。沒有呼叫 `Stop` 會遺失最後幾秒的 log。
+3. 每一次執行用 `AppLog.RunJob` 包起來：
+
+   ```csharp
+   bool succeeded = AppLog.RunJob("sync-orders", OrderJobs.SyncOrders);
+   ```
+
+   它會記錄開始、結束、秒數與例外，並讓這次執行的所有 log 有相同的 `trace.id` 和 `app.job_name`。工作丟出例外時回傳 `false`，不會中斷程式。
+
+### 常駐服務
+
+以系統管理員身分開啟 PowerShell 安裝，再到「服務」將登入帳號改為權限較小的帳號，並讓它可以寫入暫存位置：
+
+```powershell
+New-Service -Name SampleWorker -BinaryPathName '"C:\Apps\SampleWorker\SampleWorker.exe"' -StartupType Automatic
+```
+
+停止服務時會等目前這次執行完成。工作若超過 30 秒，要自行加上中途停止的檢查。
+
+### 排程
+
+在工作排程器建立工作，程式填 `SampleWorker.exe`，引數填 `run-once`。成功的結束代碼是 0，失敗是 1。`run-once import-prices` 可以試出失敗的情況。
+
+排程程式結束前要改用 `AppLog.Stop(sendBuffered: true);`。平台曾經連不上時，下一次執行會多留最多 70 秒補送先前的 log；沒有這個參數，那些 log 不會補送。
+
+### 找出失敗或沒有執行的工作
+
+- 失敗：`app.job_result : "failed"`
+- 沒有執行：查 `app.job_name : "sync-orders"`，看最後一筆的時間
+
 ## 共同欄位
 
 採用 [OpenTelemetry 標準命名](https://opentelemetry.io/docs/specs/semconv/)。
 
 | 欄位 | 內容 | 來源 |
 |------|------|------|
-| `service.name`、`deployment.environment` | 系統名稱、環境 | `Web.config` |
-| `service.version`、`host.name` | 版本、主機 | 自動（版本取自網站組件） |
+| `service.name`、`deployment.environment` | 系統名稱、環境 | `Web.config` 或 `App.config` |
+| `service.version`、`host.name` | 版本、主機 | 自動（版本取自網站或程式的組件） |
 | `log.level`、`message` | 等級、訊息 | 寫 log 時 |
 | `exception.type`、`exception.message`、`exception.stacktrace` | 例外 | 寫 log 時傳入例外；未處理的例外自動記錄 |
-| `trace.id` | 同一個請求共用的編號 | 自動 |
+| `trace.id` | 同一個請求或同一次工作共用的編號 | 自動 |
 | `http.request.method`、`url.path`、`client.address` | 請求，不含網址參數 | 自動 |
 | `http.response.status_code`、`http.server.request.duration` | 結果與秒數 | 自動，每個請求結束時記一筆 |
 | `user.id` | 登入帳號 | 自動 |
+| `app.job_name`、`app.job_result`、`app.job_duration` | 工作名稱、`succeeded` 或 `failed`、秒數 | `AppLog.RunJob` |
 | `app.*` | 業務資料，例如 `app.order_id` | 各系統自訂 |
 
 規則：
@@ -66,7 +103,7 @@ Log.LogInformation("Order {app.order_id} created with {app.item_count} items", o
 
 ## 平台連不上時
 
-log 會先寫入暫存位置，約每 60 秒重試，連上後自動補送，並保留原本的時間。這項功能在 OpenTelemetry 仍屬實驗性質。
+log 會先寫入暫存位置，約每 60 秒重試，連上後自動補送，並保留原本的時間。暫存依平台位址分開存放，更改 `AppLog:Endpoint` 後，舊位址留下的 log 不會補送。這項功能在 OpenTelemetry 仍屬實驗性質。
 
 ## 已知限制
 

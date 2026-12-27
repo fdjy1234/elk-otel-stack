@@ -239,7 +239,7 @@ docker compose -f docker-compose.yml -f docker-compose.dotnet.yml up -d --build
 
 在 Kibana 的 Observability > APM 可看到服務與 traces。
 
-.NET Framework 4.8.1（Web Forms、Web API 與 MVC）的範例與接入步驟，見 [sample-app-netframework](sample-app-netframework/README.md)。
+.NET Framework 4.8.1（Web Forms、Web API、MVC 與背景程式）的範例與接入步驟，見 [sample-app-netframework](sample-app-netframework/README.md)。
 
 ## 資料存放位置
 
