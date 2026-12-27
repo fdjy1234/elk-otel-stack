@@ -71,6 +71,73 @@ public sealed class KestrelTests
         }
     }
 
+    // Writing the body starts the response, so the server reports the failure and then throws a wrapper of its
+    // own at the application
+    [Theory]
+    [InlineData(false, "none")]
+    [InlineData(true, "none")]
+    [InlineData(false, "developer page")]
+    [InlineData(true, "developer page")]
+    [InlineData(false, "error page")]
+    [InlineData(true, "error page")]
+    [InlineData(false, "error page without a body")]
+    public async Task OnStarting_failure_during_a_write_is_logged_once(bool returned, string handledBy)
+    {
+        var (app, logs) = CreateOnKestrel();
+        await using (app)
+        {
+            if (handledBy == "developer page")
+            {
+                app.UseDeveloperExceptionPage();
+            }
+            else if (handledBy != "none")
+            {
+                app.UseExceptionHandler("/Error");
+                app.MapGet("/Error", async (HttpContext context) =>
+                {
+                    if (handledBy == "error page")
+                    {
+                        await context.Response.WriteAsync("sorry");
+                    }
+                });
+            }
+            void FailOnStarting(HttpContext context) =>
+                context.Response.OnStarting(() => throw new InvalidOperationException("boom"));
+            if (returned)
+            {
+                app.MapGet("/broken", (HttpContext context) =>
+                {
+                    FailOnStarting(context);
+                    return "x";
+                });
+            }
+            else
+            {
+                app.MapGet("/broken", async (HttpContext context) =>
+                {
+                    FailOnStarting(context);
+                    await context.Response.WriteAsync("x");
+                });
+            }
+            await app.StartAsync(Cancellation);
+
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            using var response = await client.GetAsync("/broken", Cancellation);
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            await app.RequestCompleted();
+        }
+
+        var error = Assert.Single(logs, r => r.Exception is not null);
+        Assert.Equal("boom", error.Exception!.Message);
+        var line = Assert.Single(logs, IsRequestLog);
+        Assert.Equal(500, Attributes(line)["http.response.status_code"]);
+        Assert.NotEqual(default, line.TraceId);
+        Assert.Equal(line.TraceId, error.TraceId);
+        Assert.Equal("GET", Attributes(error)["http.request.method"]);
+        Assert.Equal("/broken", Attributes(error)["url.path"]);
+        Assert.Equal("127.0.0.1", Attributes(error)["client.address"]);
+    }
+
     [Fact]
     public async Task Client_disconnect_is_not_an_error()
     {

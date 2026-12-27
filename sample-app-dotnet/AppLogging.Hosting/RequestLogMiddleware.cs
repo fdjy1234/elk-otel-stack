@@ -13,6 +13,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
 {
     private static readonly object PathKey = new();
     private static readonly object HandledKey = new();
+    private static readonly object ReportedKey = new();
 
     // Health checks, and what Blazor needs for itself
     private static readonly PathString[] QuietPaths = ["/health", "/_blazor", "/_framework"];
@@ -29,6 +30,10 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     /// <summary>Whether this exception has left the pipeline through here, logged or meant not to be.</summary>
     public static bool HasHandled(HttpContext context, Exception exception) =>
         context.Items.TryGetValue(HandledKey, out var handled) && ReferenceEquals(handled, exception);
+
+    /// <summary>Records that the server has logged this exception while the request was still being handled.</summary>
+    public static void NoteServerReport(HttpContext context, Exception exception) =>
+        context.Items[ReportedKey] = exception;
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -47,7 +52,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
             var gone = e is OperationCanceledException or IOException && context.RequestAborted.IsCancellationRequested;
             if (!gone)
             {
-                LogError(e);
+                LogError(context, e);
             }
             context.Items[HandledKey] = e; // the server is about to see it too
             if (!quiet)
@@ -65,7 +70,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         // An error page or an IExceptionHandler has answered the request
         if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } error)
         {
-            LogError(error);
+            LogError(context, error);
         }
         // A static file is known by its endpoint; an extension in the path would not tell
         if (!quiet && context.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is null)
@@ -80,8 +85,20 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     }
 
     // The exception's message is not a field of the log: the exporter already sends it as exception.message
-    private void LogError(Exception error)
+    // A server that fails to start the response logs why, then throws this wrapper at the application
+    private static bool WrapsServerReport(HttpContext context, Exception error) =>
+        error is ObjectDisposedException { InnerException: { } inner }
+        && context.Items.TryGetValue(ReportedKey, out var reported)
+        && (ReferenceEquals(inner, reported)
+            || inner is AggregateException all && all.InnerExceptions.Any(e => ReferenceEquals(e, reported)));
+
+    private void LogError(HttpContext context, Exception error)
     {
+        if (WrapsServerReport(context, error))
+        {
+            return;
+        }
+
         // A bad request is the caller's mistake, not a fault in the application
         var level = error is BadHttpRequestException { StatusCode: < 500 } ? LogLevel.Warning : LogLevel.Error;
         logger.Log<IReadOnlyList<KeyValuePair<string, object?>>>(
