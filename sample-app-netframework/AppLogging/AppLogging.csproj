@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net481</TargetFramework>
     <Version>1.0.0</Version>
-    <Description>Sends logs from ASP.NET (Web Forms, Web API) to the ELK + OpenTelemetry platform with the shared field names.</Description>
+    <Description>Sends logs from ASP.NET and background programs to the ELK + OpenTelemetry platform with the shared field names.</Description>
   </PropertyGroup>
 
   <ItemGroup>

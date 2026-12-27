@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Configuration;
 using System.IO;
+using System.Reflection;
+using System.Threading;
 using System.Web.Compilation;
 using System.Web.Hosting;
 using Microsoft.Extensions.Configuration;
@@ -19,15 +21,21 @@ using ConfigurationManager = System.Configuration.ConfigurationManager;
 namespace AppLogging
 {
     /// <summary>
-    /// Entry point. Call <see cref="Start"/> once in Application_Start, then get a logger with <see cref="For{T}"/>.
-    /// Settings come from appSettings in Web.config: AppLog:ServiceName (required), AppLog:Environment,
+    /// Entry point. Call <see cref="Start"/> once in Application_Start or Main, then get a logger with <see cref="For{T}"/>.
+    /// A program that is not a website also calls <see cref="Stop"/> before it ends.
+    /// Settings come from appSettings in Web.config or App.config: AppLog:ServiceName (required), AppLog:Environment,
     /// AppLog:Endpoint, AppLog:MinimumLevel and AppLog:BufferDirectory.
     /// </summary>
-    public static class AppLog
+    public static partial class AppLog
     {
         private static ILoggerFactory factory = NullLoggerFactory.Instance;
+        private static IDisposable[] providers;
+        private static Action waitForBuffer;
 
-        public static ILogger For<T>() => factory.CreateLogger(typeof(T).FullName);
+        public static ILogger For<T>() => For(typeof(T));
+
+        /// <summary>For static classes, which cannot be a type argument.</summary>
+        public static ILogger For(Type type) => new DeferredLogger(() => factory.CreateLogger(type.FullName));
 
         public static void Start()
         {
@@ -62,21 +70,55 @@ namespace AppLogging
                 });
             });
 
-            // Gives every request a trace.id, which the logs written during that request share
-            var tracerProvider = Sdk.CreateTracerProviderBuilder()
+            // Gives every request or job a trace.id, which the logs written during it share
+            var tracing = Sdk.CreateTracerProviderBuilder()
                 .ConfigureServices(services => services.AddSingleton(sdkSettings))
                 .SetResourceBuilder(resource)
-                .AddAspNetInstrumentation()
-                .AddOtlpExporter(exporter => Configure(exporter, endpoint + "/v1/traces"))
-                .Build();
+                .AddSource(Jobs.Name)
+                .AddOtlpExporter(exporter => Configure(exporter, endpoint + "/v1/traces"));
+            if (HostingEnvironment.IsHosted)
+            {
+                tracing.AddAspNetInstrumentation();
+            }
 
             factory = loggerFactory;
-            HostingEnvironment.RegisterObject(new FlushOnShutdown(loggerFactory, tracerProvider));
+            waitForBuffer = () => BufferDrain.Wait(bufferDirectory, new Uri(endpoint));
+            providers = new IDisposable[] { loggerFactory, tracing.Build() };
+            if (HostingEnvironment.IsHosted)
+            {
+                HostingEnvironment.RegisterObject(new StopWithWebsite());
+            }
+            else
+            {
+                AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+                {
+                    var error = e.ExceptionObject as Exception;
+                    For(typeof(AppLog)).LogCritical(error, "Unhandled exception: {exception.message}", error?.Message);
+                    Stop();
+                };
+            }
 
             if (bufferError != null)
             {
-                factory.CreateLogger(typeof(AppLog).FullName).LogWarning(bufferError,
+                For(typeof(AppLog)).LogWarning(bufferError,
                     "Log buffer directory is not writable; logs are lost while the platform is unreachable");
+            }
+        }
+
+        /// <summary>
+        /// Sends what is still in memory. Websites do not need to call this.
+        /// Programs that the task scheduler starts pass true for <paramref name="sendBuffered"/>: when an earlier
+        /// run could not reach the platform, this one then stays up to 70 seconds longer to send those logs.
+        /// </summary>
+        public static void Stop(bool sendBuffered = false)
+        {
+            if (sendBuffered)
+            {
+                waitForBuffer?.Invoke();
+            }
+            foreach (var provider in Interlocked.Exchange(ref providers, null) ?? new IDisposable[0])
+            {
+                provider.Dispose();
             }
         }
 
@@ -105,7 +147,9 @@ namespace AppLogging
             directory = Setting("AppLog:BufferDirectory", "~/App_Data/log-buffer");
             if (directory.StartsWith("~"))
             {
-                directory = HostingEnvironment.MapPath(directory);
+                directory = HostingEnvironment.IsHosted
+                    ? HostingEnvironment.MapPath(directory)
+                    : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, directory.TrimStart('~', '/'));
             }
             try
             {
@@ -123,7 +167,8 @@ namespace AppLogging
         }
 
         private static string ApplicationVersion() =>
-            BuildManager.GetGlobalAsaxType().BaseType.Assembly.GetName().Version.ToString();
+            (HostingEnvironment.IsHosted ? BuildManager.GetGlobalAsaxType().BaseType.Assembly : Assembly.GetEntryAssembly())
+                .GetName().Version.ToString();
 
         private static string Setting(string name, string defaultValue)
         {
@@ -132,18 +177,11 @@ namespace AppLogging
         }
 
         // IIS calls this when it recycles or stops the application
-        private sealed class FlushOnShutdown : IRegisteredObject
+        private sealed class StopWithWebsite : IRegisteredObject
         {
-            private readonly IDisposable[] providers;
-
-            public FlushOnShutdown(params IDisposable[] providers) => this.providers = providers;
-
             public void Stop(bool immediate)
             {
-                foreach (var provider in providers)
-                {
-                    provider.Dispose();
-                }
+                AppLog.Stop();
                 HostingEnvironment.UnregisterObject(this);
             }
         }
