@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,7 +17,8 @@ public sealed class JobRunnerTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     // A host without a web server, which is what a background program has
-    private static async Task<(IHost Host, List<LogRecord> Logs, List<Activity> Spans)> StartHost()
+    private static async Task<(IHost Host, List<LogRecord> Logs, List<Activity> Spans)> StartHost(
+        string endpoint = "http://127.0.0.1:9") // nothing listens here
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {
@@ -22,7 +26,7 @@ public sealed class JobRunnerTests
         });
         builder.Logging.ClearProviders(); // keeps the test output clean
         builder.Configuration["AppLog:ServiceName"] = "test";
-        builder.Configuration["AppLog:Endpoint"] = "http://127.0.0.1:9"; // nothing listens here
+        builder.Configuration["AppLog:Endpoint"] = endpoint;
         builder.AddAppLog();
 
         var logs = new List<LogRecord>();
@@ -72,6 +76,46 @@ public sealed class JobRunnerTests
         var span = JobSpan(spans);
         Assert.Equal(result.TraceId, span.TraceId);
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
+    }
+
+    // The name is in the scope and in the message. This looks at the bytes that are sent: Elasticsearch would not
+    // show a field that is there twice.
+    [Fact]
+    public async Task Job_name_is_sent_once()
+    {
+        using var platform = new HttpListener();
+        using (var port = new TcpListener(IPAddress.Loopback, 0))
+        {
+            port.Start();
+            platform.Prefixes.Add($"http://127.0.0.1:{((IPEndPoint)port.LocalEndpoint).Port}/");
+        }
+        platform.Start();
+        var received = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var context = await platform.GetContextAsync();
+                using var body = new MemoryStream();
+                await context.Request.InputStream.CopyToAsync(body, Cancellation);
+                context.Response.Close();
+                if (context.Request.Url!.AbsolutePath == "/v1/logs"
+                    && Encoding.Latin1.GetString(body.ToArray()) is var text && text.Contains("app.job_result"))
+                {
+                    return text;
+                }
+            }
+        }, Cancellation);
+
+        var (host, _, _) = await StartHost(platform.Prefixes.Single().TrimEnd('/'));
+        using (host)
+        {
+            await Runner(host).RunAsync("product-count", _ => Task.CompletedTask, Cancellation);
+        }
+        var sent = await received.WaitAsync(TimeSpan.FromSeconds(10), Cancellation);
+
+        // A key in protobuf: its field number and type, its length, its text
+        int Keys(string name) => sent.Split($"\n{(char)name.Length}{name}").Length - 1;
+        Assert.Equal((1, 1), (Keys("app.job_result"), Keys("app.job_name")));
     }
 
     [Fact]

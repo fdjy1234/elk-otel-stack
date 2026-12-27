@@ -70,6 +70,31 @@ public sealed class ExceptionSpanTests
     }
 
     [Fact]
+    public async Task Exception_answered_below_500_is_not_an_error_of_the_request_span()
+    {
+        var spans = new List<Activity>();
+        var (app, _) = Create(builder =>
+        {
+            builder.Services.AddExceptionHandler<NotFoundHandler>();
+            builder.Services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddInMemoryExporter(spans));
+        });
+        await using (app)
+        {
+            app.UseExceptionHandler(_ => { });
+            app.MapGet("/orders", string () => throw new KeyNotFoundException("no such order"));
+            await app.StartAsync(Cancellation);
+            await app.GetTestClient().GetAsync("/orders", Cancellation);
+            await app.RequestCompleted();
+            await Ended(spans, ActivityKind.Server);
+        }
+
+        var span = Assert.Single(spans, s => s.Kind == ActivityKind.Server);
+        Assert.Equal(404, span.GetTagItem("http.response.status_code"));
+        Assert.DoesNotContain(span.Events, e => e.Name == "exception");
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
+    }
+
+    [Fact]
     public async Task Failed_outgoing_call_is_on_the_client_span_once()
     {
         var spans = new List<Activity>();
@@ -100,6 +125,15 @@ public sealed class ExceptionSpanTests
     {
         var recorded = Assert.Single(span.Events, e => e.Name == "exception");
         Assert.Equal(type.FullName, recorded.Tags.Single(tag => tag.Key == "exception.type").Value);
+    }
+
+    private sealed class NotFoundHandler : IExceptionHandler
+    {
+        public ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken token)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return ValueTask.FromResult(true);
+        }
     }
 
     private sealed class Handler : IExceptionHandler

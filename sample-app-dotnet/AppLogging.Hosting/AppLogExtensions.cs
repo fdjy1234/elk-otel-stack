@@ -23,6 +23,12 @@ public static class AppLogExtensions
     public static TBuilder AddAppLog<TBuilder>(this TBuilder builder)
         where TBuilder : IHostApplicationBuilder
     {
+        // A second call would send everything twice
+        if (builder.Services.Any(service => service.ImplementationType == typeof(RequestLogStartupFilter)))
+        {
+            return builder;
+        }
+
         var settings = AppLogSettings.Load(builder.Configuration, builder.Environment.ContentRootPath);
 
         if (settings.BufferDirectory != null)
@@ -35,9 +41,10 @@ public static class AppLogExtensions
         // A rule for one provider wins over the category rules in appsettings.json.
         var frameworkLevel = settings.MinimumLevel > LogLevel.Warning ? settings.MinimumLevel : LogLevel.Warning;
         builder.Logging
-            .AddFilter<OpenTelemetryLoggerProvider>(null, settings.MinimumLevel)
-            .AddFilter<OpenTelemetryLoggerProvider>("Microsoft", frameworkLevel)
-            .AddFilter<OpenTelemetryLoggerProvider>("System", frameworkLevel)
+            // Not rules for "Microsoft" and "System": those would match every category that starts that way, also
+            // the application's own, such as SystemIntegration
+            .AddFilter<OpenTelemetryLoggerProvider>((category, level) =>
+                level >= (IsFramework(category) ? frameworkLevel : settings.MinimumLevel))
             // These report unhandled exceptions too; RequestLogMiddleware does that, once
             .AddFilter<OpenTelemetryLoggerProvider>(
                 "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None)
@@ -58,11 +65,13 @@ public static class AppLogExtensions
         // First, so that it is called before the OpenTelemetry logger
         builder.Services.Insert(0, ServiceDescriptor.Singleton<ILoggerProvider, ServerDuplicateLog>());
 
+        builder.Services.AddHostedService<LogRouteCheck>();
         builder.Services.AddHttpContextAccessor();
         // The logger factory hands the scopes to this one, where SharedFieldsProcessor can read them
         builder.Services.AddSingleton<IExternalScopeProvider, LoggerExternalScopeProvider>();
         builder.Services.AddTransient<IStartupFilter, RequestLogStartupFilter>();
         builder.Services.AddSingleton<JobRunner>();
+        builder.Services.AddSingleton(settings);
         builder.Services.AddScoped<CircuitHandler, CircuitFields>(); // one per circuit; unused without Blazor
 
         builder.Services.AddOpenTelemetry()
@@ -116,6 +125,16 @@ public static class AppLogExtensions
         return builder;
     }
 
+    /// <summary>
+    /// For a program that runs once and ends: call it after the work and before <c>host.StopAsync()</c>. Gives the
+    /// logs that an earlier run could not send the time to be sent, at most 70 seconds. Returns at once when there
+    /// are none, or when the platform cannot be reached. Never throws, also not when it is canceled.
+    /// </summary>
+    public static Task SendBufferedLogsAsync(this IHost host, CancellationToken cancellationToken = default) =>
+        host.Services.GetService<AppLogSettings>() is { BufferDirectory: { } directory } settings
+            ? BufferDrain.WaitAsync(directory, settings.Endpoint, BufferDrain.OneResend, cancellationToken)
+            : Task.CompletedTask;
+
     private static void Configure(OtlpExporterOptions exporter, AppLogSettings settings, string path)
     {
         exporter.Protocol = OtlpExportProtocol.HttpProtobuf;
@@ -123,6 +142,12 @@ public static class AppLogExtensions
     }
 
     private static string? ApplicationVersion() => Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
+
+    private static bool IsFramework(string? category) =>
+        category is "Microsoft" or "System"
+        || category != null
+        && (category.StartsWith("Microsoft.", StringComparison.Ordinal)
+            || category.StartsWith("System.", StringComparison.Ordinal));
 
     private static string OsType() =>
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "darwin" : "linux";

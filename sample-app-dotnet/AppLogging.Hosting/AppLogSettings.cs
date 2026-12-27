@@ -36,7 +36,15 @@ internal sealed record AppLogSettings(
         {
             throw new InvalidOperationException($"AppLog:Endpoint 必須是 http 或 https 的完整網址，目前是 {address}");
         }
-        var minimumLevel = Enum.Parse<LogLevel>(Setting("MinimumLevel") ?? "Information");
+        // By name: Enum.Parse also takes numbers and combinations
+        var level = Setting("MinimumLevel") ?? "Information";
+        var levels = Enum.GetNames<LogLevel>();
+        if (!levels.Contains(level, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"AppLog:MinimumLevel 只能是 {string.Join('、', levels)}，目前是 {level}");
+        }
+        var minimumLevel = Enum.Parse<LogLevel>(level, ignoreCase: true);
 
         var buffer = Path.Combine(contentRoot, Setting("BufferDirectory") ?? Path.Combine("App_Data", "log-buffer"));
         var bufferError = PrepareBuffer(buffer);
@@ -57,7 +65,7 @@ internal sealed record AppLogSettings(
             CheckWithOpenTelemetry(directory);
             return null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) // whatever is wrong with the path, or with what OpenTelemetry thinks of it
         {
             return e;
         }

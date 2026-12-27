@@ -25,7 +25,7 @@ description: Start the ELK + OpenTelemetry stack in a cloud container and drive 
      `RAZOR_URL=http://localhost:8093 BLAZOR_URL=http://localhost:8092 CHROME_PATH=/opt/pw-browsers/chromium node browser-check.mjs > out.txt`.
    - `./scripts/check-dotnet-samples.sh sample-dotnet-api sample-dotnet-razorpages sample-dotnet-blazor sample-dotnet-worker sample-dotnet-job`
    - `./scripts/check-dotnet-traces.sh out.txt` (the browser check's output).
-   - `./scripts/check-outage.sh` stops the Collector for 30 s (about 2 min in all).
+   - `./scripts/check-outage.sh` stops the Collector for 30 s and runs the job during and after that (about 2 min in all).
 7. Package tests: `dotnet test` in `sample-app-dotnet/AppLogging.Hosting.Tests`, in a `mcr.microsoft.com/dotnet/sdk:11.0` container.
 
 ## Gotchas

@@ -51,7 +51,8 @@ docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm --bui
    }
    ```
 
-3. 建立 `builder` 後呼叫 `builder.AddAppLog();`。
+3. 建立 `builder` 後呼叫 `builder.AddAppLog();`。要用 `builder.Logging.ClearProviders()` 時，放在它之前；
+   放在之後，log 就不會送到平台。
 
 寫 log 用內建的 `ILogger`。請求、帳號、`trace.id`、未處理的例外都自動記錄。業務資料放在訊息的
 `{app.*}` 欄位；要套用到一段程式的所有 log，用
@@ -122,6 +123,8 @@ builder.AddAppLog();
 
 using var host = builder.Build(); // 結束時送出還沒送的 log
 await host.StartAsync(); // 沒有啟動的 host，這次執行不會有 trace.id
+// Ctrl+C、SIGTERM、docker stop 時取消工作
+var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
 
 var exitCode = 0;
 try
@@ -132,14 +135,14 @@ try
         {
             await Task.Delay(100, token); // 換成實際的工作，token 要一路傳下去
         },
-        // Ctrl+C、SIGTERM、docker stop 時取消工作
-        host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+        stopping);
 }
 catch (Exception)
 {
     exitCode = 1; // 失敗或取消，JobRunner 已經記下
 }
 
+await host.SendBufferedLogsAsync(stopping); // 補送先前平台停機時留下的 log，沒有就立即返回
 await host.StopAsync();
 return exitCode;
 ```
@@ -171,15 +174,23 @@ builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter
 
 `Microsoft.*` 與 `System.*` 類別只送出 `Warning` 以上。
 
+不記錄請求的網址：`/health`、`/health/live`、`/health/ready`，以及 Blazor 自己用的 `/_blazor`、`/_framework`。
+`/health/claims` 之類的其他網址照常記錄。
+
 ## 共同欄位
 
 和 .NET Framework 的系統相同，定義在[共同欄位表](../sample-app-netframework/README.md#共同欄位)。
-自訂欄位一律以 `app.` 開頭，不要記錄密碼或表單內容。
+`user.id` 取自 `User.Identity.Name`。自訂欄位一律以 `app.` 開頭，不要記錄密碼或表單內容。
 
 ## 平台連不上時
 
 應用程式照常執行，log 先寫入暫存位置，約每 60 秒重試，連上後自動補送，並保留原本的時間。
 這項功能在 OpenTelemetry 仍屬實驗性質。
+
+- 單次工作通常不到 60 秒就結束，所以結束前要呼叫 `SendBufferedLogsAsync`（寫法見[背景程式](#背景程式)）：
+  有先前留下的 log 且平台連得上時，最多等 70 秒讓它們送完；沒有呼叫，那些 log 不會補送。
+- 暫存依平台位址分開存放，更改 `Endpoint` 後，舊位址留下的 log 不會補送。
+- 暫存超過 2 天的資料會丟棄。log、追蹤、指標各最多暫存 50 MB，滿了以後新的資料不再暫存。
 
 啟動時看到 `Log buffer directory is not writable`，表示沒有暫存：程式照常執行，但停機期間的 log 會遺失。
 常見原因是專案資料夾可被群組寫入（Ubuntu 一般帳號建立的檔案預設如此）。兩種解法擇一：
@@ -194,8 +205,11 @@ builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter
 
 - 暫存位置或它的任一上層目錄若可被其他帳號或群組寫入（例如 `/tmp` 下的任何位置），就不暫存，
   解法見[平台連不上時](#平台連不上時)。用 IIS 時，讓應用程式集區帳號可寫入、其他帳號不可寫入。
-- 單次工作在平台停機時執行，暫存的 log 要到下次在同一台主機、用同一個暫存位置執行時才補送。
+- 單次工作在平台停機時執行，暫存的 log 要到下次在同一台主機、用同一個暫存位置執行，
+  而且有呼叫 `SendBufferedLogsAsync` 時才補送。
 - 在容器裡，沒有掛載磁碟區（例如掛在 `/app/App_Data`）時，暫存的 log 隨容器刪除而遺失。
+- 平台接受連線卻不回應時，程式結束會慢約 15 秒。容器的停止期限要設長一點，例如 compose 的
+  `stop_grace_period: 30s`（預設 10 秒，到期會強制結束）。
 
 網站：
 
@@ -223,4 +237,8 @@ Blazor：
 
 其他：
 
+- `UseSerilog()` 會取代內建的 log 機制，不論順序，log 都不會送到平台。
+- 啟動時若發現 `ClearProviders()` 放在 `AddAppLog()` 之後，或內建的 `LoggerFactory` 被換掉（例如 `UseSerilog()`），
+  會在標準錯誤輸出提醒，程式照常執行。
 - 主控台輸出開啟 `IncludeScopes` 時，不再顯示 `SpanId`、`TraceId`。
+- `AddAppLog` 不能和 OpenTelemetry 的 `UseOtlpExporter()` 一起使用，否則程式無法啟動。

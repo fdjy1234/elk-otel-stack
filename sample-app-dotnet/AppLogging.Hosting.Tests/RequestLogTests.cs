@@ -42,6 +42,8 @@ public sealed class RequestLogTests
 
     [Theory]
     [InlineData("/health")]
+    [InlineData("/health/live")]
+    [InlineData("/health/ready")]
     [InlineData("/_blazor")]
     [InlineData("/_blazor/negotiate")]
     [InlineData("/_framework/blazor.web.js")]
@@ -57,6 +59,23 @@ public sealed class RequestLogTests
         }
 
         Assert.DoesNotContain(logs, IsRequestLog);
+    }
+
+    [Theory]
+    [InlineData("/health/claims")]
+    [InlineData("/health/live/orders")]
+    public async Task Pages_below_health_are_logged(string path)
+    {
+        var (app, logs) = Create();
+        await using (app)
+        {
+            app.MapGet(path, () => "ok");
+            await app.StartAsync(Cancellation);
+            await app.GetTestClient().GetStringAsync(path, Cancellation);
+            await app.RequestCompleted();
+        }
+
+        Assert.Equal(path, Attributes(Assert.Single(logs, IsRequestLog))["url.path"]);
     }
 
     [Fact]
@@ -139,6 +158,48 @@ public sealed class RequestLogTests
             var page = Assert.Single(logs, r => r.FormattedMessage == "Showing the error page");
             Assert.Equal("/broken", Attributes(page)["url.path"]);
         }
+    }
+
+    [Theory]
+    [InlineData(404)]
+    [InlineData(409)]
+    public async Task Exception_answered_below_500_is_a_warning(int status)
+    {
+        var (app, logs) = Create(builder => builder.Services
+            .AddSingleton(new HandlerSwitch { On = true, Status = status }).AddExceptionHandler<Handler>());
+        await using (app)
+        {
+            app.UseExceptionHandler(_ => { });
+            app.MapGet("/orders", string () => throw new KeyNotFoundException("no such order"));
+            await app.StartAsync(Cancellation);
+            Assert.Equal(status, (int)(await app.GetTestClient().GetAsync("/orders", Cancellation)).StatusCode);
+            await app.RequestCompleted();
+        }
+
+        var warning = Assert.Single(logs, r => r.Exception is not null);
+        Assert.Equal(LogLevel.Warning, warning.LogLevel);
+        Assert.Contains("no such order", warning.FormattedMessage);
+        Assert.DoesNotContain("unhandled", warning.FormattedMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(status, Attributes(Assert.Single(logs, IsRequestLog))["http.response.status_code"]);
+    }
+
+    // The page answers for a failure, whatever its status
+    [Fact]
+    public async Task Exception_shown_by_an_error_page_stays_an_error()
+    {
+        var (app, logs) = Create();
+        await using (app)
+        {
+            app.UseExceptionHandler("/Error");
+            app.MapGet("/Error", (HttpContext context) => context.Response.StatusCode = 200);
+            app.MapGet("/broken", string () => throw new InvalidOperationException("boom"));
+            await app.StartAsync(Cancellation);
+            Assert.Equal(HttpStatusCode.OK, (await app.GetTestClient().GetAsync("/broken", Cancellation)).StatusCode);
+            await app.RequestCompleted();
+        }
+
+        var error = Assert.Single(logs, r => r.Exception is not null);
+        Assert.Equal((LogLevel.Error, "Unhandled exception: boom"), (error.LogLevel, error.FormattedMessage));
     }
 
     [Fact]
@@ -242,31 +303,32 @@ public sealed class RequestLogTests
     }
 
     [Theory]
-    [InlineData("/health")]
-    [InlineData("/_blazor")]
-    [InlineData("/_framework")]
-    public async Task Quiet_paths_are_not_traced(string prefix)
+    [InlineData("/health", "/orders")]
+    [InlineData("/health/live", "/health/claims")]
+    [InlineData("/health/ready", "/health/claims")]
+    [InlineData("/_blazor/negotiate", "/orders")]
+    [InlineData("/_framework/blazor.web.js", "/orders")]
+    public async Task Quiet_paths_are_not_traced(string quiet, string normal)
     {
-        // The listener also sees the requests of tests running at the same time, so these paths are unique
+        // The listener also sees the requests of tests running at the same time, so this client's name is unique
         var id = Guid.NewGuid().ToString("N");
-        var quiet = $"{prefix}/{id}";
-        var normal = $"/orders/{id}";
         var spans = new List<Activity>();
         var (app, _) = Create(builder => builder.Services.ConfigureOpenTelemetryTracerProvider(
             tracing => tracing.AddInMemoryExporter(spans)));
         string[] Traced() => spans.ToArray()
-            .Where(s => s.Kind == ActivityKind.Server)
+            .Where(s => s.Kind == ActivityKind.Server && s.GetTagItem("user_agent.original") is string agent && agent == id)
             .Select(s => (string)s.GetTagItem("url.path")!)
-            .Where(path => path.EndsWith(id, StringComparison.Ordinal))
             .ToArray();
         await using (app)
         {
             app.MapGet(quiet, () => "ok");
             app.MapGet(normal, () => "ok");
             await app.StartAsync(Cancellation);
-            await app.GetTestClient().GetStringAsync(quiet, Cancellation);
+            var client = app.GetTestClient();
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(id);
+            await client.GetStringAsync(quiet, Cancellation);
             await app.RequestCompleted();
-            await app.GetTestClient().GetStringAsync(normal, Cancellation);
+            await client.GetStringAsync(normal, Cancellation);
 
             // The span ends a moment after the request has completed
             for (var i = 0; i < 500 && !Traced().Contains(normal); i++)
@@ -281,13 +343,15 @@ public sealed class RequestLogTests
     private sealed class HandlerSwitch
     {
         public bool On { get; set; }
+
+        public int Status { get; init; } = StatusCodes.Status500InternalServerError;
     }
 
     private sealed class Handler(HandlerSwitch handles) : IExceptionHandler
     {
         public ValueTask<bool> TryHandleAsync(HttpContext context, Exception exception, CancellationToken token)
         {
-            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.StatusCode = handles.Status;
             return ValueTask.FromResult(handles.On);
         }
     }

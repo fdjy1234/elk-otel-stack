@@ -80,7 +80,7 @@ sample-app-dotnet/
 行為：
 
 - **共同欄位**：以 `sample-app-netframework/README.md` 的「共同欄位」表為準，新的 README 連到該表，不另抄一份。`url.path` 不含網址參數。
-- **網頁請求**：每個請求結束時記一筆，含狀態碼與秒數。`/health`、靜態檔案、`/_blazor`、`/_framework` 不記。
+- **網頁請求**：每個請求結束時記一筆，含狀態碼與秒數。`/health`、`/health/live`、`/health/ready`、靜態檔案、`/_blazor`、`/_framework` 不記。
 - **未處理的例外**：只記一筆，等級為 Error，並帶有該請求的 `trace.id`；ASP.NET Core 自己的重複紀錄不送出。
 - **範圍（scope）欄位**：只送出 `app.` 開頭的，不送 ASP.NET Core 自動加入的 `RequestId`、`ConnectionId` 等。
 - **平台連不上**：先寫入暫存位置，之後補送。暫存位置不可寫時，照常啟動並記一筆警告。
@@ -135,7 +135,7 @@ sample-app-dotnet/
 - 主 README：更新目錄、範例啟動方式和 .NET 整合範例，改用共用套件。
 - .NET Framework README 的共同欄位表：補上三個背景工作欄位（只改文件）。
 
-已知限制要寫明：單次工作若在平台停機時執行，暫存的 log 要到下次在同一主機、用同一暫存位置執行時才補送；容器刪除時，未掛載磁碟區的暫存 log 會遺失。
+已知限制要寫明：單次工作若在平台停機時執行，暫存的 log 要到下次在同一主機、用同一暫存位置執行，而且程式結束前呼叫 `SendBufferedLogsAsync`（最多等 70 秒）時才補送；容器刪除時，未掛載磁碟區的暫存 log 會遺失。
 
 ## 交給實作者決定
 

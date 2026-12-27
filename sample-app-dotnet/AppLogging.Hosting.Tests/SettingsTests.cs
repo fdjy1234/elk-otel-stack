@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
 
@@ -72,6 +73,30 @@ public sealed class SettingsTests : IDisposable
 
         Assert.Contains("AppLog:Endpoint", e.Message);
     }
+
+    [Theory]
+    [InlineData("warning", LogLevel.Warning)]
+    [InlineData("DEBUG", LogLevel.Debug)]
+    public void Minimum_level_ignores_case(string value, LogLevel level) =>
+        Assert.Equal(level, Load(("AppLog:ServiceName", "orders"), ("AppLog:MinimumLevel", value)).MinimumLevel);
+
+    [Theory]
+    [InlineData("Verbose")]
+    [InlineData("9")]
+    [InlineData("Debug,Information")]
+    public void Unknown_minimum_level_stops_startup(string value)
+    {
+        var e = Assert.Throws<InvalidOperationException>(
+            () => Load(("AppLog:ServiceName", "orders"), ("AppLog:MinimumLevel", value)));
+
+        Assert.Contains("AppLog:MinimumLevel", e.Message);
+        Assert.Contains("Trace、Debug、Information、Warning、Error、Critical、None", e.Message);
+        Assert.Contains(value, e.Message);
+    }
+
+    // Not an error of the file system, but one that the path itself causes
+    [Fact]
+    public async Task Invalid_buffer_path_does_not_stop_startup() => await AssertStartsWithoutBuffer("log\0buffer");
 
     [Fact]
     public async Task Unwritable_buffer_does_not_stop_startup()
@@ -146,6 +171,28 @@ public sealed class SettingsTests : IDisposable
             log.CategoryName!.StartsWith("Microsoft.", StringComparison.Ordinal) && log.LogLevel < LogLevel.Warning);
     }
 
+    [Theory]
+    [InlineData("Microsoft", false)]
+    [InlineData("Microsoft.Extensions.Hosting", false)]
+    [InlineData("System", false)]
+    [InlineData("System.Net.Http", false)]
+    [InlineData("MicrosoftDynamicsSync.Orders", true)]
+    [InlineData("SystemIntegration.Orders", true)]
+    public async Task Only_framework_categories_are_limited_to_warnings(string category, bool informationSent)
+    {
+        var (app, logs) = TestApp.Create();
+        await using (app)
+        {
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(category);
+            logger.LogInformation("Information");
+            logger.LogWarning("Warning");
+        }
+
+        string[] expected = informationSent ? ["Information", "Warning"] : ["Warning"];
+        Assert.Equal(expected, logs.Where(log => log.CategoryName == category).Select(log => log.FormattedMessage));
+    }
+
     [Fact]
     public async Task Starts_when_platform_is_unreachable()
     {
@@ -159,5 +206,25 @@ public sealed class SettingsTests : IDisposable
 
             Assert.Equal("ok", await app.GetTestClient().GetStringAsync("/", timeout.Token));
         }
+    }
+
+    [Fact]
+    public async Task Second_AddAppLog_does_nothing()
+    {
+        var registered = 0;
+        var (app, logs) = TestApp.Create(builder =>
+        {
+            builder.AddAppLog();
+            registered = builder.Services.Count;
+            builder.AddAppLog();
+            Assert.Equal(registered, builder.Services.Count);
+        });
+        await using (app)
+        {
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            await app.GetTestClient().GetStringAsync("/", TestContext.Current.CancellationToken);
+        }
+
+        Assert.Single(logs, TestApp.IsRequestLog);
     }
 }

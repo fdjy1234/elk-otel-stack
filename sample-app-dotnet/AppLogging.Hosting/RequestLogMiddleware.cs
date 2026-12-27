@@ -19,10 +19,14 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     // Below this are the connections of Blazor's circuits
     private static readonly PathString CircuitPath = "/_blazor";
 
-    // Health checks, and what Blazor needs for itself
-    private static readonly PathString[] QuietPaths = ["/health", CircuitPath, "/_framework"];
+    // Health checks. Exactly these: an application can have pages of its own below /health
+    private static readonly PathString[] HealthPaths = ["/health", "/health/live", "/health/ready"];
 
-    public static bool IsQuiet(PathString path) => QuietPaths.Any(quiet => path.StartsWithSegments(quiet));
+    // What Blazor needs for itself, with everything below
+    private static readonly PathString[] BlazorPaths = [CircuitPath, "/_framework"];
+
+    public static bool IsQuiet(PathString path) =>
+        HealthPaths.Contains(path) || BlazorPaths.Any(quiet => path.StartsWithSegments(quiet));
 
     /// <summary>Whether this request is a circuit's own connection, and so not about any page.</summary>
     public static bool IsCircuitConnection(HttpContext context) =>
@@ -78,8 +82,15 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         // An error page or an IExceptionHandler has answered the request
         if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } error)
         {
-            LogError(context, error);
-            RecordOnSpan(context, error);
+            if (IsExpected(context))
+            {
+                Log(LogLevel.Warning, error, static (_, e) => "Handled exception: " + e!.Message);
+            }
+            else
+            {
+                LogError(context, error);
+                RecordOnSpan(context, error);
+            }
         }
         // A static file is known by its endpoint; an extension in the path would not tell
         if (!quiet && context.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is null)
@@ -92,6 +103,12 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
             });
         }
     }
+
+    // The application turned the exception into an answer such as 404, usually in an IExceptionHandler: no fault. An
+    // error page is for faults, whatever its status. It is known by its endpoint: the exception handler clears that
+    // of the request that failed, and only passing the request on to a page sets a new one.
+    private static bool IsExpected(HttpContext context) =>
+        context.Response.StatusCode < 500 && context.GetEndpoint() is null;
 
     // The tracing instrumentation records only what nothing handled. The developer exception page is both: it
     // answers the request, and reports the exception as unhandled, so that one is on the span already.
@@ -121,9 +138,12 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
 
         // A bad request is the caller's mistake, not a fault in the application
         var level = error is BadHttpRequestException { StatusCode: < 500 } ? LogLevel.Warning : LogLevel.Error;
-        logger.Log<IReadOnlyList<KeyValuePair<string, object?>>>(
-            level, default, [], error, static (_, e) => "Unhandled exception: " + e!.Message);
+        Log(level, error, static (_, e) => "Unhandled exception: " + e!.Message);
     }
+
+    private void Log(
+        LogLevel level, Exception error, Func<IReadOnlyList<KeyValuePair<string, object?>>, Exception?, string> message) =>
+        logger.Log(level, default, [], error, message);
 
     private void LogRequest(HttpContext context, int status, long started) =>
         logger.LogInformation(

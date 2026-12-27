@@ -58,5 +58,7 @@ catch (Exception)
     exitCode = 1; // JobRunner has logged why
 }
 
+// Up to 70 s, and only when an earlier run left logs behind that it could not send
+await host.SendBufferedLogsAsync(stopping);
 await host.StopAsync();
 return exitCode;

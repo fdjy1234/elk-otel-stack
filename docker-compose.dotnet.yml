@@ -139,7 +139,8 @@ services:
 
   # The same program as a single run, started by a scheduler and not by "up":
   #   docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm --build sample-dotnet-job
-  # Logs it cannot send are lost with the container, which --rm removes.
+  # Logs it cannot send are lost with the container, which --rm removes. With a volume at /app/App_Data
+  # (run -v <name>:/app/App_Data) the next run sends them.
   sample-dotnet-job:
     build:
       context: ./sample-app-dotnet
