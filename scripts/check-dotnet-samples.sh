@@ -5,8 +5,9 @@
 # Usage: ./scripts/check-dotnet-samples.sh <service.name>...
 # Checks that Elasticsearch holds each service's traces and logs, and that the
 # logs use the shared field names. Use the application before running this.
-# Only data since the container named after the service started is looked at,
-# or of the last 15 minutes if there is no such container. Needs jq.
+# Only data since the container named after the service started is looked at. If
+# that time cannot be read (no such container, as after "docker compose run
+# --rm", or one that never started), the last 15 minutes are. Needs jq.
 # Exits non-zero if anything fails.
 # =============================================================================
 set -euo pipefail
@@ -41,6 +42,27 @@ wait_for() { # index api body filter
     return 1
 }
 
+# The startup log is there long before the rest, so this waits until two answers, one export batch
+# (5s) apart, hold the same number of application logs. The last answer is left in $response. After
+# 60s whatever is there is taken.
+wait_for_app_logs() { # index api body
+    local count=0 previous deadline=$((SECONDS + 60))
+    while true; do
+        previous=$count
+        response=$(search "$1" "$2" "$3") || response=''
+        count=$(jq "$APP_LOGS | length" <<< "$response" 2> /dev/null) || count=0
+        count=${count:-0}
+        if [[ "$count" -gt 0 && "$count" -eq "$previous" ]]; then
+            return 0
+        fi
+        if [[ $SECONDS -ge $deadline ]]; then
+            [[ "$count" -gt 0 ]]
+            return
+        fi
+        sleep 5
+    done
+}
+
 report() { # label status
     if [[ "$2" -eq 0 ]]; then
         echo "  $1 OK"
@@ -64,7 +86,12 @@ UNKNOWN_FIELDS='[.[] | (.scope.name // "") as $category | .attributes // {} | ke
   | "\(.) (\($category))"] | unique[]'
 
 for service in "$@"; do
-    since=$(docker container inspect -f '{{.State.StartedAt}}' "$service" 2> /dev/null) || since="now-15m"
+    since=$(docker container inspect -f '{{.State.StartedAt}}' "$service" 2> /dev/null) || since=''
+    # A container that never started has the year 0001
+    if [[ -z "$since" || "$since" == 0001-* ]]; then
+        since="now-15m"
+        echo "$service: cannot read when its container started, so the last 15 minutes are checked"
+    fi
     echo "$service (since $since)"
 
     trace_query=$(jq -n --arg service "$service" --arg since "$since" '{query: {bool: {filter: [
@@ -88,7 +115,7 @@ for service in "$@"; do
     names_query=$(jq '. + {size: 500, sort: [{"@timestamp": "desc"}], _source: ["scope.name", "attributes"]}' \
         <<< "$log_query")
     # No application log means nothing was checked, which is a failure
-    if wait_for "logs-*.otel-*" _search "$names_query" "$APP_LOGS | length > 0"; then
+    if wait_for_app_logs "logs-*.otel-*" _search "$names_query"; then
         unknown=$(jq -r "$APP_LOGS | $UNKNOWN_FIELDS" <<< "$response")
         status=0
         [[ -z "$unknown" ]] || status=1
