@@ -58,6 +58,7 @@ public static class AppLogExtensions
         // The logger factory hands the scopes to this one, where SharedFieldsProcessor can read them
         builder.Services.AddSingleton<IExternalScopeProvider, LoggerExternalScopeProvider>();
         builder.Services.AddTransient<IStartupFilter, RequestLogStartupFilter>();
+        builder.Services.AddSingleton<JobRunner>();
 
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
@@ -79,6 +80,7 @@ public static class AppLogExtensions
                     options.IncludeScopes = false;
                 })
             .WithTracing(tracing => tracing
+                .AddSource(JobRunner.SourceName)
                 .AddAspNetCoreInstrumentation(aspNetCore => aspNetCore.Filter =
                     context => !RequestLogMiddleware.IsQuiet(context.Request.Path))
                 .AddHttpClientInstrumentation()
