@@ -250,7 +250,7 @@ docker compose -f docker-compose.yml -f docker-compose.dotnet.yml up -d --build
 
 | .NET 11 範例 | 網址 |
 |--------------|------|
-| Razor Pages 網站 | http://localhost:8091 |
+| Razor Pages 網站 | http://localhost:8093 |
 | Blazor 網站 | http://localhost:8092 |
 | API | http://localhost:8080 |
 

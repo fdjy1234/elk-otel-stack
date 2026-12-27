@@ -104,7 +104,7 @@ jobs:
       - name: Use the .NET websites in a browser
         env:
           CHROME_PATH: /usr/bin/google-chrome # part of the runner image
-          RAZOR_URL: http://localhost:8091
+          RAZOR_URL: http://localhost:8093
           BLAZOR_URL: http://localhost:8092
         run: |
           npm ci --prefix sample-app-dotnet/e2e

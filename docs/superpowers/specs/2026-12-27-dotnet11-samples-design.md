@@ -58,7 +58,7 @@ sample-app-dotnet/
 | 專案 | 服務名稱 | 主機埠 |
 |------|----------|--------|
 | SampleApi | `sample-dotnet-api`（不變） | 8080（不變） |
-| SampleRazorPages | `sample-dotnet-razorpages` | 8091 |
+| SampleRazorPages | `sample-dotnet-razorpages` | 8093 |
 | SampleBlazor | `sample-dotnet-blazor` | 8092 |
 | SampleWorker 常駐 | `sample-dotnet-worker` | 無 |
 | SampleWorker 單次 | `sample-dotnet-job` | 無 |

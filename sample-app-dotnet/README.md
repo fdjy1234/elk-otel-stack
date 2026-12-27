@@ -3,7 +3,7 @@
 | 專案 | 用途 | 服務名稱 |
 |------|------|----------|
 | `AppLogging.Hosting` | 各系統共用的套件，負責送 log 並自動帶入共同欄位 | |
-| `SampleRazorPages` | Razor Pages 網站，http://localhost:8091 | `sample-dotnet-razorpages` |
+| `SampleRazorPages` | Razor Pages 網站，http://localhost:8093 | `sample-dotnet-razorpages` |
 | `SampleBlazor` | Blazor（互動式伺服器）網站，http://localhost:8092 | `sample-dotnet-blazor` |
 | `SampleApi` | API，http://localhost:8080 | `sample-dotnet-api` |
 | `SampleWorker` | 背景程式：常駐 | `sample-dotnet-worker` |
