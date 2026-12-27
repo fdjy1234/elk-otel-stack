@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <title>.NET Framework MVC log 範例</title>
+</head>
+<body>
+    <h1>.NET Framework MVC log 範例</h1>
+    <p>目前使用者：@(User.Identity.IsAuthenticated ? User.Identity.Name : "（未登入）")</p>
+    @using (Html.BeginForm("Index", "Home", FormMethod.Post))
+    {
+        @Html.AntiForgeryToken()
+        <p>
+            <button formaction="@Url.Action("SignIn")">以 demo.user 登入</button>
+            <button formaction="@Url.Action("SignOut")">登出</button>
+        </p>
+        <p>
+            <button formaction="@Url.Action("Create")">建立訂單（Information）</button>
+            <button formaction="@Url.Action("LowStock")">庫存不足（Warning）</button>
+            <button formaction="@Url.Action("Fail")">未處理的錯誤（Error）</button>
+        </p>
+    }
+    <p>@ViewBag.Result</p>
+</body>
+</html>

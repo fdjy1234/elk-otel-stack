@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net481</TargetFramework>
+    <RootNamespace>AppLogging</RootNamespace>
+    <Version>1.0.0</Version>
+    <Description>Adds ASP.NET MVC exception logging to AppLogging. Separate, so that Web Forms applications do not get the MVC assemblies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Web" />
+    <PackageReference Include="Microsoft.AspNet.Mvc" Version="5.3.0" />
+    <ProjectReference Include="..\AppLogging\AppLogging.csproj" />
+  </ItemGroup>
+
+</Project>
