@@ -13,11 +13,33 @@
 1. 啟動平台：`.\scripts\start.ps1`
 2. 用 Visual Studio 開啟 `SampleNetFramework.sln`，將 `SampleWeb` 或 `SampleMvc` 設為起始專案，按 F5
 3. 在 http://localhost:8090（`SampleWeb`）或 http://localhost:8091（`SampleMvc`）按各個按鈕
-4. 到 Kibana 的 Discover，選 `logs-*`，查詢 `service.name : "sample-netframework-web"` 或 `service.name : "sample-netframework-mvc"`
+4. 依下方「在 Kibana 查看 log」確認結果
 
 頁面會顯示該次操作的 `trace.id`，用它可以查出同一個請求的所有 log。
 
 背景程式範例將 `SampleWorker` 設為起始專案，按 F5 就會在主控台視窗執行，系統名稱是 `sample-netframework-worker`。
+
+## 在 Kibana 查看 log
+
+1. 開啟 http://localhost:5601 ，用帳號 `elastic` 登入，密碼是 `.env.local`（沒有這個檔案時是 `.env`）的 `ELASTIC_PASSWORD`
+2. 按左上角的選單，選 Discover
+3. 如果看到 `FROM logs*…` 的語法，按右上方的 **Switch to Classic**
+4. 在查詢列輸入以下內容，按 Enter：
+
+   ```
+   service.name : sample-netframework*
+   ```
+
+5. 在左側搜尋 `log.level` 和 `message`，按欄位右邊的加號，表格就只顯示這些欄位
+
+log 送出後約 15 到 25 秒才查得到。沒有結果時，按 Refresh，或把時間範圍從預設的 15 分鐘拉長。
+
+| 想找的內容 | 查詢 |
+|------|------|
+| 錯誤 | `log.level : ("Error" or "Critical")` |
+| 同一次操作的所有 log | `trace.id : "編號"` |
+| 某位使用者 | `user.id : "demo.user"` |
+| 失敗的背景工作 | `app.job_result : "failed"` |
 
 ## 接入網站
 
