@@ -1,0 +1,14 @@
+@* 內建的 Razor 只支援到 C# 5，不能用 ?. *@
+@{ var activity = System.Diagnostics.Activity.Current; }
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="utf-8" />
+    <title>發生錯誤</title>
+</head>
+<body>
+    <h1>系統發生錯誤</h1>
+    <p>請將這個編號提供給系統管理員：@(activity == null ? "" : activity.TraceId.ToString())</p>
+    <p><a href="@Url.Action("Index", "Home")">回首頁</a></p>
+</body>
+</html>

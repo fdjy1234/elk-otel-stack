@@ -7,6 +7,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleWeb", "SampleWeb\Samp
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AppLogging", "AppLogging\AppLogging.csproj", "{0F4E6B0A-3C55-4B0B-8C39-0B9E2A7B5D22}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleMvc", "SampleMvc\SampleMvc.csproj", "{B2A7C6D4-1E0F-4C57-8F6B-7D3E5A90C133}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AppLogging.Mvc", "AppLogging.Mvc\AppLogging.Mvc.csproj", "{5C8E1F72-94AB-4D1D-A2E3-3F6C0B7D8E44}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,5 +25,13 @@ Global
 		{0F4E6B0A-3C55-4B0B-8C39-0B9E2A7B5D22}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{0F4E6B0A-3C55-4B0B-8C39-0B9E2A7B5D22}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{0F4E6B0A-3C55-4B0B-8C39-0B9E2A7B5D22}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B2A7C6D4-1E0F-4C57-8F6B-7D3E5A90C133}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B2A7C6D4-1E0F-4C57-8F6B-7D3E5A90C133}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B2A7C6D4-1E0F-4C57-8F6B-7D3E5A90C133}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B2A7C6D4-1E0F-4C57-8F6B-7D3E5A90C133}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5C8E1F72-94AB-4D1D-A2E3-3F6C0B7D8E44}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5C8E1F72-94AB-4D1D-A2E3-3F6C0B7D8E44}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5C8E1F72-94AB-4D1D-A2E3-3F6C0B7D8E44}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5C8E1F72-94AB-4D1D-A2E3-3F6C0B7D8E44}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
