@@ -32,6 +32,13 @@ internal static class TestApp
         return root;
     }
 
+    // Throws if a field appears twice
+    public static Dictionary<string, object?> Attributes(LogRecord record) => record.Attributes!.ToDictionary();
+
+    // The one line per request, among whatever else was logged
+    public static bool IsRequestLog(LogRecord record) =>
+        record.CategoryName == "AppLogging.Hosting.RequestLogMiddleware" && record.Exception is null;
+
     public static (WebApplication App, List<LogRecord> Logs) Create(Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions

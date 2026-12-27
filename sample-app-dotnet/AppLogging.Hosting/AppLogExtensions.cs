@@ -1,4 +1,5 @@
 using System.Reflection;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -35,7 +36,20 @@ public static class AppLogExtensions
         builder.Logging
             .AddFilter<OpenTelemetryLoggerProvider>(null, settings.MinimumLevel)
             .AddFilter<OpenTelemetryLoggerProvider>("Microsoft", frameworkLevel)
-            .AddFilter<OpenTelemetryLoggerProvider>("System", frameworkLevel);
+            .AddFilter<OpenTelemetryLoggerProvider>("System", frameworkLevel)
+            // These report unhandled exceptions too; RequestLogMiddleware does that, once
+            .AddFilter<OpenTelemetryLoggerProvider>(
+                "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None)
+            .AddFilter<OpenTelemetryLoggerProvider>(
+                "Microsoft.AspNetCore.Diagnostics.DeveloperExceptionPageMiddleware", LogLevel.None)
+            .AddFilter<OpenTelemetryLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel", LogLevel.None)
+            // With the dot, the rule above does not cover what is below Kestrel
+            .AddFilter<OpenTelemetryLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel.", frameworkLevel);
+
+        builder.Services.AddHttpContextAccessor();
+        // The logger factory hands the scopes to this one, where SharedFieldsProcessor can read them
+        builder.Services.AddSingleton<IExternalScopeProvider, LoggerExternalScopeProvider>();
+        builder.Services.AddTransient<IStartupFilter, RequestLogStartupFilter>();
 
         builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
@@ -47,7 +61,9 @@ public static class AppLogExtensions
                     ["os.type"] = OsType(), // otherwise the collector fills in its own, which is linux
                 }))
             .WithLogging(
-                logging => logging.AddOtlpExporter(exporter => Configure(exporter, settings, "v1/logs")),
+                logging => logging
+                    .AddProcessor<SharedFieldsProcessor>() // before the exporters, which read what it adds
+                    .AddOtlpExporter(exporter => Configure(exporter, settings, "v1/logs")),
                 options =>
                 {
                     options.IncludeFormattedMessage = true;
@@ -55,7 +71,8 @@ public static class AppLogExtensions
                     options.IncludeScopes = false;
                 })
             .WithTracing(tracing => tracing
-                .AddAspNetCoreInstrumentation()
+                .AddAspNetCoreInstrumentation(aspNetCore => aspNetCore.Filter =
+                    context => !RequestLogMiddleware.IsQuiet(context.Request.Path))
                 .AddHttpClientInstrumentation()
                 .AddOtlpExporter(exporter => Configure(exporter, settings, "v1/traces")))
             .WithMetrics(metrics => metrics

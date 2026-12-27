@@ -1,0 +1,89 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.StaticAssets;
+using Microsoft.Extensions.Logging;
+
+namespace AppLogging.Hosting;
+
+/// <summary>Logs one line per request, and every unhandled exception.</summary>
+internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<RequestLogMiddleware> logger)
+{
+    private static readonly object PathKey = new();
+
+    // Health checks, and what Blazor needs for itself
+    private static readonly PathString[] QuietPaths = ["/health", "/_blazor", "/_framework"];
+
+    public static bool IsQuiet(PathString path) => QuietPaths.Any(quiet => path.StartsWithSegments(quiet));
+
+    /// <summary>The path that was asked for, even after the request was passed on to an error page.</summary>
+    public static string OriginalPath(HttpContext context) =>
+        context.Items.TryGetValue(PathKey, out var path) ? (string)path! : FullPath(context.Request);
+
+    // Without the query string, which can hold personal data
+    private static string FullPath(HttpRequest request) => request.PathBase.Add(request.Path).Value ?? "";
+
+    public async Task InvokeAsync(HttpContext context)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var quiet = IsQuiet(context.Request.Path);
+        context.Items[PathKey] = FullPath(context.Request);
+
+        try
+        {
+            await next(context);
+        }
+        catch (Exception e)
+        {
+            // A caller that goes away cancels what was being done for it, which is no fault of the application.
+            // 499 is what ASP.NET Core's own error handlers answer then.
+            var gone = e is OperationCanceledException or IOException && context.RequestAborted.IsCancellationRequested;
+            if (!gone)
+            {
+                LogError(e);
+            }
+            if (!quiet)
+            {
+                var status = !gone ? StatusCodes.Status500InternalServerError
+                    : context.Response.HasStarted ? context.Response.StatusCode
+                    : StatusCodes.Status499ClientClosedRequest;
+                LogRequest(context, status, started);
+            }
+            throw;
+        }
+
+        // An error page or an IExceptionHandler has answered the request
+        if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } error)
+        {
+            LogError(error);
+        }
+        // A static file is known by its endpoint; an extension in the path would not tell
+        if (!quiet && context.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is null)
+        {
+            LogRequest(context, context.Response.StatusCode, started);
+        }
+    }
+
+    // The exception's message is not a field of the log: the exporter already sends it as exception.message
+    private void LogError(Exception error) =>
+        logger.Log<IReadOnlyList<KeyValuePair<string, object?>>>(
+            LogLevel.Error, default, [], error, static (_, e) => "Unhandled exception: " + e!.Message);
+
+    private void LogRequest(HttpContext context, int status, long started) =>
+        logger.LogInformation(
+            "{http.request.method} {url.path} responded {http.response.status_code} in {http.server.request.duration} s",
+            context.Request.Method, OriginalPath(context), status,
+            Math.Round(Stopwatch.GetElapsedTime(started).TotalSeconds, 4));
+}
+
+/// <summary>Puts the middleware in front of the application's own, so that the application needs no code.</summary>
+internal sealed class RequestLogStartupFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+    {
+        app.UseMiddleware<RequestLogMiddleware>();
+        next(app);
+    };
+}
