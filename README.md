@@ -145,12 +145,24 @@ elk-otel-stack/
 │   ├── app.py                    # Python 範例應用
 │   ├── requirements.txt
 │   └── Dockerfile
+├── sample-app-dotnet/            # .NET 11 範例與共用 log 套件
+│   ├── AppLogging.Hosting/       # 共用套件
+│   ├── AppLogging.Hosting.Tests/
+│   ├── SampleApi/
+│   ├── SampleRazorPages/
+│   ├── SampleBlazor/
+│   ├── SampleWorker/             # 背景程式
+│   ├── e2e/                      # 用瀏覽器操作兩個網站
+│   └── Dockerfile
+├── sample-app-netframework/      # .NET Framework 4.8.1 範例
 ├── scripts/
 │   ├── load-env.sh / .ps1       # 讀取 .env 與 .env.local
 │   ├── start.sh / start.ps1     # 啟動腳本
 │   ├── stop.sh                  # 停止腳本
 │   ├── health-check.sh / .ps1   # 健康檢查
-│   └── test-telemetry.sh        # 測試遙測資料
+│   ├── test-telemetry.sh        # 測試遙測資料
+│   ├── check-dotnet-*.sh        # 驗證 .NET 範例的資料
+│   └── check-outage.sh          # 驗證停機期間的 log 有補送
 └── docs/
     └── architecture.md           # 架構文件
 ```
@@ -178,25 +190,24 @@ with tracer.start_as_current_span("my-operation"):
     pass
 ```
 
-### .NET (OTLP gRPC)
+### .NET 11 (OTLP HTTP)
+
+參考共用套件 `sample-app-dotnet/AppLogging.Hosting`，不需要先認識 OpenTelemetry：
 
 ```csharp
-// Install: OpenTelemetry.Exporter.OpenTelemetryProtocol
-builder.Services.AddOpenTelemetry()
-    .WithTracing(b => b
-        .SetResourceBuilder(ResourceBuilder.CreateDefault()
-            .AddService("my-dotnet-service"))
-        .AddAspNetCoreInstrumentation()
-        .AddHttpClientInstrumentation()
-        .AddOtlpExporter(o => {
-            o.Endpoint = new Uri("http://localhost:4317");
-        }))
-    .WithMetrics(b => b
-        .AddAspNetCoreInstrumentation()
-        .AddOtlpExporter(o => {
-            o.Endpoint = new Uri("http://localhost:4317");
-        }));
+using AppLogging.Hosting;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.AddAppLog(); // log、追蹤、指標和共同欄位
+var app = builder.Build();
+app.Run();
 ```
+
+```json
+{ "AppLog": { "ServiceName": "my-dotnet-service", "Endpoint": "http://localhost:4318" } }
+```
+
+網站、Blazor、背景程式的步驟見 [sample-app-dotnet](sample-app-dotnet/README.md)。
 
 ### Java (OTLP - auto instrumentation)
 
@@ -233,9 +244,17 @@ sdk.start();
 ```bash
 # Python
 docker compose -f docker-compose.yml -f docker-compose.sample.yml up -d --build
-# .NET (http://localhost:8080)
+# .NET 11
 docker compose -f docker-compose.yml -f docker-compose.dotnet.yml up -d --build
 ```
+
+| .NET 11 範例 | 網址 |
+|--------------|------|
+| Razor Pages 網站 | http://localhost:8091 |
+| Blazor 網站 | http://localhost:8092 |
+| API | http://localhost:8080 |
+
+背景程式沒有網址；單次工作的執行方式見 [sample-app-dotnet](sample-app-dotnet/README.md)。
 
 在 Kibana 的 Observability > APM 可看到服務與 traces。
 

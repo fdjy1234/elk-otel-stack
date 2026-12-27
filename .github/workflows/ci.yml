@@ -48,9 +48,22 @@ jobs:
         shell: pwsh
         run: *check-scripts
 
+  dotnet-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Tests of the shared logging package
+        # Here, because global.json in this folder selects the test runner
+        working-directory: sample-app-dotnet/AppLogging.Hosting.Tests
+        run: dotnet test
+
   stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       COMPOSE_FILE: docker-compose.yml:docker-compose.sample.yml:docker-compose.dotnet.yml
     steps:
@@ -86,6 +99,25 @@ jobs:
           wait_for "Python traces"  'traces-apm*' 'service.name:"sample-python-app"'
           wait_for ".NET traces"    'traces-apm*' 'service.name:"sample-dotnet-api"'
           wait_for "container logs" 'logs-beats-default' 'container.name:"sample-app"'
+      - name: One-shot .NET job, succeeding and failing
+        run: ./scripts/check-dotnet-job.sh
+      - name: Use the .NET websites in a browser
+        env:
+          CHROME_PATH: /usr/bin/google-chrome # part of the runner image
+          RAZOR_URL: http://localhost:8091
+          BLAZOR_URL: http://localhost:8092
+        run: |
+          npm ci --prefix sample-app-dotnet/e2e
+          node sample-app-dotnet/e2e/browser-check.mjs > "$RUNNER_TEMP/browser-check.txt"
+          cat "$RUNNER_TEMP/browser-check.txt"
+      - name: .NET traces and logs in Elasticsearch
+        run: >-
+          ./scripts/check-dotnet-samples.sh sample-dotnet-api sample-dotnet-razorpages sample-dotnet-blazor
+          sample-dotnet-worker sample-dotnet-job
+      - name: One trace.id from the .NET websites to the API
+        run: ./scripts/check-dotnet-traces.sh "$RUNNER_TEMP/browser-check.txt"
+      - name: Logs survive a platform outage
+        run: ./scripts/check-outage.sh
       - name: Show logs on failure
         if: failure()
         run: |

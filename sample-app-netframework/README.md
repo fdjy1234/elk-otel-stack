@@ -56,6 +56,7 @@ Log.LogInformation("Order {app.order_id} created with {app.item_count} items", o
 | `http.response.status_code`、`http.server.request.duration` | 結果與秒數 | 自動，每個請求結束時記一筆 |
 | `user.id` | 登入帳號 | 自動 |
 | `app.*` | 業務資料，例如 `app.order_id` | 各系統自訂 |
+| `app.job_name`、`app.job_result`、`app.job_duration` | 工作名稱、結果（`succeeded`、`failed`、`canceled`）、秒數 | 只有背景工作才有（[.NET 11 範例](../sample-app-dotnet/README.md#背景程式)的 `JobRunner` 自動帶入） |
 
 規則：
 

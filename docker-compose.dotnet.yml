@@ -127,6 +127,8 @@ services:
       - AppLog__Environment=development
       - SampleApi__BaseUrl=http://sample-dotnet-api:8080
       - DOTNET_ENVIRONMENT=Production
+      # Shortened by scripts/check-outage.sh, so that there are several runs while the platform is down
+      - Worker__IntervalSeconds=${WORKER_INTERVAL_SECONDS:-30}
     networks:
       - elk-otel-net
     depends_on:
@@ -136,7 +138,7 @@ services:
         condition: service_healthy
 
   # The same program as a single run, started by a scheduler and not by "up":
-  #   docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm sample-dotnet-job
+  #   docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm --build sample-dotnet-job
   # Logs it cannot send are lost with the container, which --rm removes.
   sample-dotnet-job:
     build:
