@@ -135,6 +135,71 @@ public sealed class RequestLogTests
         }
     }
 
+    [Fact]
+    public async Task Started_response_keeps_its_status()
+    {
+        var (app, logs) = Create();
+        await using (app)
+        {
+            app.MapGet("/broken", async (HttpContext context) =>
+            {
+                context.Response.StatusCode = StatusCodes.Status202Accepted;
+                await context.Response.WriteAsync("part");
+                await context.Response.Body.FlushAsync();
+                throw new InvalidOperationException("boom");
+            });
+            await app.StartAsync(Cancellation);
+
+            using var response = await app.GetTestClient().GetAsync(
+                "/broken", HttpCompletionOption.ResponseHeadersRead, Cancellation);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            // The body breaks off once the exception has left the application
+            await Assert.ThrowsAnyAsync<Exception>(() => response.Content.ReadAsStringAsync(Cancellation));
+        }
+
+        Assert.Equal(LogLevel.Error, Assert.Single(logs, r => r.Exception is not null).LogLevel);
+        Assert.Equal(202, Attributes(Assert.Single(logs, IsRequestLog))["http.response.status_code"]);
+    }
+
+    // The server answers such an exception with the status it carries
+    [Theory]
+    [InlineData(400, LogLevel.Warning)]
+    [InlineData(413, LogLevel.Warning)]
+    [InlineData(503, LogLevel.Error)]
+    public async Task Unhandled_bad_request_has_its_own_status(int status, LogLevel level)
+    {
+        var (app, logs) = Create();
+        await using (app)
+        {
+            app.MapGet("/broken", string () => throw new BadHttpRequestException("bad", status));
+            await app.StartAsync(Cancellation);
+            await Assert.ThrowsAsync<BadHttpRequestException>(
+                () => app.GetTestClient().GetAsync("/broken", Cancellation));
+        }
+
+        Assert.Equal(level, Assert.Single(logs, r => r.Exception is not null).LogLevel);
+        Assert.Equal(status, Attributes(Assert.Single(logs, IsRequestLog))["http.response.status_code"]);
+    }
+
+    [Fact]
+    public async Task Handled_bad_request_is_a_warning()
+    {
+        var (app, logs) = Create();
+        HttpStatusCode answered;
+        await using (app)
+        {
+            app.UseExceptionHandler("/Error");
+            app.MapGet("/Error", () => "sorry");
+            app.MapGet("/broken", string () => throw new BadHttpRequestException("bad"));
+            await app.StartAsync(Cancellation);
+            answered = (await app.GetTestClient().GetAsync("/broken", Cancellation)).StatusCode;
+        }
+
+        var error = Assert.Single(logs, r => r.Exception is not null);
+        Assert.Equal((LogLevel.Warning, "Unhandled exception: bad"), (error.LogLevel, error.FormattedMessage));
+        Assert.Equal((int)answered, Attributes(Assert.Single(logs, IsRequestLog))["http.response.status_code"]);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

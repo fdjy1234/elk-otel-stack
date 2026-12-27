@@ -46,9 +46,11 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
             }
             if (!quiet)
             {
-                var status = !gone ? StatusCodes.Status500InternalServerError
-                    : context.Response.HasStarted ? context.Response.StatusCode
-                    : StatusCodes.Status499ClientClosedRequest;
+                // What the caller gets: once the response has started its status is out. Otherwise the server
+                // answers with the status a bad request carries, and with 500 for anything else.
+                var status = context.Response.HasStarted ? context.Response.StatusCode
+                    : gone ? StatusCodes.Status499ClientClosedRequest
+                    : (e as BadHttpRequestException)?.StatusCode ?? StatusCodes.Status500InternalServerError;
                 LogRequest(context, status, started);
             }
             throw;
@@ -67,9 +69,13 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     }
 
     // The exception's message is not a field of the log: the exporter already sends it as exception.message
-    private void LogError(Exception error) =>
+    private void LogError(Exception error)
+    {
+        // A bad request is the caller's mistake, not a fault in the application
+        var level = error is BadHttpRequestException { StatusCode: < 500 } ? LogLevel.Warning : LogLevel.Error;
         logger.Log<IReadOnlyList<KeyValuePair<string, object?>>>(
-            LogLevel.Error, default, [], error, static (_, e) => "Unhandled exception: " + e!.Message);
+            level, default, [], error, static (_, e) => "Unhandled exception: " + e!.Message);
+    }
 
     private void LogRequest(HttpContext context, int status, long started) =>
         logger.LogInformation(
