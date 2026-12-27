@@ -10,6 +10,11 @@ services:
       context: ./sample-app-dotnet
       dockerfile: Dockerfile
     container_name: sample-dotnet-api
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     hostname: sample-dotnet-api
     restart: unless-stopped
     ports:
