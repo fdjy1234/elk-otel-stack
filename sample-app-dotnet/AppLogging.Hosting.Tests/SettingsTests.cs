@@ -86,7 +86,7 @@ public sealed class SettingsTests : IDisposable
     public async Task Buffer_below_a_directory_others_can_write_to_does_not_stop_startup()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no Unix file modes");
-        var shared = Directory.CreateDirectory(Path.Combine(root, "shared")).FullName;
+        var shared = TestApp.CreateDirectory(Path.Combine(root, "shared"));
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(shared, File.GetUnixFileMode(shared) | UnixFileMode.GroupWrite);

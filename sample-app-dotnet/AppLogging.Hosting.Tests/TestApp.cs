@@ -18,7 +18,14 @@ internal static class TestApp
     private static readonly string Root = CreateRoot();
 
     public static string CreateDirectory() =>
-        Directory.CreateDirectory(Path.Combine(Root, Path.GetRandomFileName())).FullName;
+        CreateDirectory(Path.Combine(CreateDirectory(Root), Path.GetRandomFileName()));
+
+    // For the current user only, whatever the umask: with 002, common for ordinary users on Linux, a directory is
+    // writable by the group by default, and OpenTelemetry refuses a log buffer below such a directory
+    public static string CreateDirectory(string path) => OperatingSystem.IsWindows()
+        ? Directory.CreateDirectory(path).FullName
+        : Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)
+            .FullName;
 
     private static string CreateRoot()
     {
