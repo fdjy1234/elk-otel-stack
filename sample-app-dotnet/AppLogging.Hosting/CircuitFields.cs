@@ -27,6 +27,8 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
     /// </summary>
     public static readonly AsyncLocal<Activity?> Event = new();
 
+    private static readonly object ClosingKey = new();
+
     private Task<AuthenticationState>? latest;
 
     // Outside the application's own handlers, so that their logs have the fields too
@@ -68,6 +70,21 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
         }
         return Task.CompletedTask;
     }
+
+    // The components are disposed after this, outside any inbound activity. The request that closes the circuit is
+    // the one thing that their logs can still see.
+    public override Task OnCircuitClosedAsync(Circuit circuit, CancellationToken cancellationToken)
+    {
+        if (services.GetService<IHttpContextAccessor>()?.HttpContext is { } context)
+        {
+            context.Items[ClosingKey] = this;
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The circuit that this request is closing, if any.</summary>
+    public static CircuitFields? ClosingIn(HttpContext context) =>
+        context.Items.TryGetValue(ClosingKey, out var circuit) ? (CircuitFields?)circuit : null;
 
     public override Func<CircuitInboundActivityContext, Task> CreateInboundActivityHandler(
         Func<CircuitInboundActivityContext, Task> next) => async context =>

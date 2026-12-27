@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
@@ -40,6 +41,48 @@ public sealed class CircuitFieldsTests
         Assert.Equal("demo.user", a["user.id"]);
         Assert.False(a.ContainsKey("http.request.method"));
         Assert.False(a.ContainsKey("client.address"));
+    }
+
+    // Blazor also does work for a circuit outside its inbound activities, for example when it closes
+    [Theory]
+    [InlineData("", "/_blazor")]
+    [InlineData("", "/_blazor/negotiate")]
+    [InlineData("/shop", "/_blazor")]
+    [InlineData("/shop", "/_blazor/disconnect")]
+    public async Task Connection_of_a_circuit_gives_only_the_user(string pathBase, string path)
+    {
+        var a = Attributes(await LogInRequest(pathBase, path));
+
+        Assert.Equal("demo.user", a["user.id"]);
+        Assert.DoesNotContain(a.Keys, k => k is "http.request.method" or "url.path" or "client.address");
+    }
+
+    [Theory]
+    [InlineData("", "/orders")]
+    [InlineData("/shop", "/_blazors")]
+    public async Task Other_requests_keep_their_fields(string pathBase, string path)
+    {
+        var a = Attributes(await LogInRequest(pathBase, path));
+
+        Assert.Equal("GET", a["http.request.method"]);
+        Assert.Equal(pathBase + path, a["url.path"]);
+        Assert.Equal("127.0.0.1", a["client.address"]);
+        Assert.Equal("demo.user", a["user.id"]);
+    }
+
+    // Components are disposed after the circuit has closed, outside any inbound activity
+    [Fact]
+    public async Task Log_while_the_circuit_closes_has_its_page()
+    {
+        var circuit = await Open("/orders", new Users(SignedIn("demo.user")));
+        var a = Attributes(await LogInRequest("", "/_blazor/disconnect", async () =>
+        {
+            await circuit.OnCircuitClosedAsync(null!, Cancellation);
+        }));
+
+        Assert.Equal("/orders", a["url.path"]);
+        Assert.Equal("demo.user", a["user.id"]);
+        Assert.DoesNotContain(a.Keys, k => k is "http.request.method" or "client.address");
     }
 
     [Fact]
@@ -193,6 +236,26 @@ public sealed class CircuitFieldsTests
         Assert.Null(fields.Path);
     }
 
+    // One log written in a signed-in request, outside any circuit
+    private static async Task<LogRecord> LogInRequest(string pathBase, string path, Func<Task>? before = null)
+    {
+        var (app, logs) = Create();
+        await using (app)
+        {
+            app.UsePathBase(pathBase);
+            app.Run(async context =>
+            {
+                context.User = (await SignedIn("demo.user")).User;
+                context.Connection.RemoteIpAddress = IPAddress.Loopback;
+                await (before?.Invoke() ?? Task.CompletedTask);
+                app.Logger.LogInformation("Closing");
+            });
+            await app.StartAsync(Cancellation);
+            await app.GetTestClient().GetAsync(pathBase + path, Cancellation);
+        }
+        return Assert.Single(logs, log => log.FormattedMessage == "Closing");
+    }
+
     private const string Circuits = "Microsoft.AspNetCore.Components.Server.Circuits.";
 
     // The names of the sources that Blazor and SignalR use
@@ -231,7 +294,9 @@ public sealed class CircuitFieldsTests
 
     private static async Task<CircuitFields> Open(string page, AuthenticationStateProvider? users = null)
     {
-        var services = new ServiceCollection().AddSingleton<NavigationManager>(new Page(page));
+        var services = new ServiceCollection()
+            .AddHttpContextAccessor()
+            .AddSingleton<NavigationManager>(new Page(page));
         if (users != null)
         {
             services.AddSingleton(users);

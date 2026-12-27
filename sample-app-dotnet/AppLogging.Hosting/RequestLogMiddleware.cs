@@ -16,10 +16,17 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
     private static readonly object HandledKey = new();
     private static readonly object ReportedKey = new();
 
+    // Below this are the connections of Blazor's circuits
+    private static readonly PathString CircuitPath = "/_blazor";
+
     // Health checks, and what Blazor needs for itself
-    private static readonly PathString[] QuietPaths = ["/health", "/_blazor", "/_framework"];
+    private static readonly PathString[] QuietPaths = ["/health", CircuitPath, "/_framework"];
 
     public static bool IsQuiet(PathString path) => QuietPaths.Any(quiet => path.StartsWithSegments(quiet));
+
+    /// <summary>Whether this request is a circuit's own connection, and so not about any page.</summary>
+    public static bool IsCircuitConnection(HttpContext context) =>
+        context.Request.Path.StartsWithSegments(CircuitPath);
 
     /// <summary>The path that was asked for, even after the request was passed on to an error page.</summary>
     public static string OriginalPath(HttpContext context) =>

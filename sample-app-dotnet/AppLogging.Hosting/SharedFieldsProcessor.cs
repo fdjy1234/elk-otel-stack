@@ -108,12 +108,22 @@ internal sealed class SharedFieldsProcessor(IHttpContextAccessor accessor, IExte
 
         try
         {
-            fields["http.request.method"] = context.Request.Method;
-            fields["url.path"] = RequestLogMiddleware.OriginalPath(context);
-            if (context.Connection.RemoteIpAddress is { } address)
+            if (CircuitFields.ClosingIn(context) is { } circuit)
             {
-                // A dual-mode socket gives IPv4 callers as ::ffff:10.0.0.5
-                fields["client.address"] = (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+                AddCircuitFields(fields, circuit);
+                return;
+            }
+            // What a circuit does outside its events must not look like a request for a page called /_blazor
+            if (!RequestLogMiddleware.IsCircuitConnection(context))
+            {
+                fields["http.request.method"] = context.Request.Method;
+                fields["url.path"] = RequestLogMiddleware.OriginalPath(context);
+                if (context.Connection.RemoteIpAddress is { } address)
+                {
+                    // A dual-mode socket gives IPv4 callers as ::ffff:10.0.0.5
+                    fields["client.address"] =
+                        (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+                }
             }
             if (context.User.Identity is { IsAuthenticated: true, Name: { } user })
             {
