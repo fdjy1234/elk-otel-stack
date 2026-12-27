@@ -9,6 +9,8 @@ services:
     build:
       context: ./sample-app-dotnet
       dockerfile: Dockerfile
+      args:
+        PROJECT: SampleApi
     container_name: sample-dotnet-api
     logging: # json-file, so that Filebeat can read it
       driver: json-file

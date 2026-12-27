@@ -4,7 +4,11 @@ VisualStudioVersion = 17.5.2.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "sample-app-dotnet", "sample-app-dotnet", "{5F0C5442-F65F-7BF4-513E-F1756D2E0005}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleApi", "sample-app-dotnet\SampleApi.csproj", "{AB3E5723-5CE7-41E1-289D-8948EFFAF80D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleApi", "sample-app-dotnet\SampleApi\SampleApi.csproj", "{AB3E5723-5CE7-41E1-289D-8948EFFAF80D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppLogging.Hosting", "sample-app-dotnet\AppLogging.Hosting\AppLogging.Hosting.csproj", "{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppLogging.Hosting.Tests", "sample-app-dotnet\AppLogging.Hosting.Tests\AppLogging.Hosting.Tests.csproj", "{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -16,12 +20,22 @@ Global
 		{AB3E5723-5CE7-41E1-289D-8948EFFAF80D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{AB3E5723-5CE7-41E1-289D-8948EFFAF80D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{AB3E5723-5CE7-41E1-289D-8948EFFAF80D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{AB3E5723-5CE7-41E1-289D-8948EFFAF80D} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
+		{7C1B9A52-3E0D-4F6B-9C2A-5D8E1F4A6B31} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
+		{B4E2D7F9-6A15-4C83-8E5F-2A9C7D13E604} = {5F0C5442-F65F-7BF4-513E-F1756D2E0005}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {FE76D54E-C675-4E14-8592-6A807A0F9B92}
