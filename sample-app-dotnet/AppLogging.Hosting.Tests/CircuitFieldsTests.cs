@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
@@ -136,6 +137,157 @@ public sealed class CircuitFieldsTests
         {
             await release.Task;
             return CircuitFields.Current.Value;
+        }
+    }
+
+    // The visitor leaves the page while a click is still being handled
+    [Fact]
+    public async Task Handler_that_outlives_the_circuit_keeps_the_fields()
+    {
+        var release = new TaskCompletionSource();
+        Activity? click = null;
+        Task? handler = null;
+        var scope = CircuitServices(new Users(SignedIn("demo.user"))).CreateAsyncScope();
+        var circuit = scope.ServiceProvider.GetRequiredService<CircuitFields>();
+        await circuit.OnCircuitOpenedAsync(null!, Cancellation);
+        var (app, logs) = Create();
+        await using (app)
+        {
+            await app.StartAsync(Cancellation);
+            await InCircuit(circuit, () =>
+            {
+                handler = Handle();
+                return Task.CompletedTask;
+            });
+            await circuit.OnCircuitClosedAsync(null!, Cancellation);
+            await scope.DisposeAsync();
+            release.SetResult();
+            await handler!;
+        }
+
+        foreach (var message in new[] { "Slow start", "Slow end" })
+        {
+            var log = Assert.Single(logs, log => log.FormattedMessage == message);
+            var a = Attributes(log);
+            Assert.Equal("/orders", a["url.path"]);
+            Assert.Equal("demo.user", a["user.id"]);
+            Assert.Equal(click!.TraceId, log.TraceId);
+        }
+
+        async Task Handle()
+        {
+            using (click = Click())
+            {
+                app.Logger.LogInformation("Slow start");
+                await release.Task;
+                app.Logger.LogInformation("Slow end");
+            }
+        }
+    }
+
+    // Whatever a page started can run for as long as the application does
+    [Fact]
+    public async Task Work_that_outlives_the_circuit_does_not_keep_its_services()
+    {
+        var release = new TaskCompletionSource();
+        var (work, services) = WorkOfClosedCircuit(release.Task);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(work.IsCompleted);
+        Assert.DoesNotContain(services, service => service.IsAlive);
+        release.SetResult();
+        Assert.Equal("/orders", (await work)?.Path);
+    }
+
+    // Neither async nor inlined, so that nothing of the circuit is left on the stack once it returns
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (Task<CircuitFields?> Work, WeakReference[] Services) WorkOfClosedCircuit(Task release)
+    {
+        var root = CircuitServices(null);
+        var scope = root.CreateScope();
+        var circuit = scope.ServiceProvider.GetRequiredService<CircuitFields>();
+        Assert.True(circuit.OnCircuitOpenedAsync(null!, Cancellation).IsCompletedSuccessfully);
+
+        Task<CircuitFields?>? work = null;
+        Assert.True(InCircuit(circuit, () =>
+        {
+            work = Work();
+            return Task.CompletedTask;
+        }).IsCompletedSuccessfully);
+
+        WeakReference[] services =
+        [
+            new(scope.ServiceProvider),
+            new(scope.ServiceProvider.GetRequiredService<NavigationManager>()),
+            new(scope.ServiceProvider.GetRequiredService<AuthenticationStateProvider>()),
+        ];
+        Assert.True(circuit.OnCircuitClosedAsync(null!, Cancellation).IsCompletedSuccessfully);
+        scope.Dispose();
+        return (work!, services);
+
+        async Task<CircuitFields?> Work()
+        {
+            using var click = Click();
+            await release;
+            return CircuitFields.Current.Value;
+        }
+    }
+
+    [Fact]
+    public async Task Failing_close_does_not_reach_the_application()
+    {
+        var services = new Failing(CircuitServices(new Users(SignedIn("demo.user"))));
+        var circuit = new CircuitFields(services);
+        await circuit.OnCircuitOpenedAsync(null!, Cancellation);
+
+        services.Fails = true;
+        await circuit.OnCircuitClosedAsync(null!, Cancellation);
+
+        Assert.Equal("demo.user", circuit.UserId);
+    }
+
+    [Fact]
+    public async Task Circuits_at_work_at_the_same_time_keep_their_own_fields()
+    {
+        var one = await Open("/orders", new Users(SignedIn("one")));
+        var two = await Open("/stock", new Users(SignedIn("two")));
+        TaskCompletionSource[] turns = [new(), new(), new(), new()];
+        var (app, logs) = Create();
+        var category = app.Environment.ApplicationName;
+        await using (app)
+        {
+            await app.StartAsync(Cancellation);
+            // One, two, one, two: each waits in the middle of its work while the other goes on
+            var works = Task.WhenAll(
+                InCircuit(one, () => Work("one", 0)),
+                InCircuit(two, () => Work("two", 1)));
+            turns[0].SetResult();
+            await works.WaitAsync(TimeSpan.FromSeconds(5), Cancellation);
+        }
+
+        var written = logs.Where(log => log.CategoryName == category).ToList();
+        Assert.Equal(["one", "two", "one", "two"], written.Select(log => log.FormattedMessage));
+        Assert.All(written, log =>
+        {
+            var a = Attributes(log);
+            Assert.Equal(log.FormattedMessage, a["user.id"]);
+            Assert.Equal(log.FormattedMessage == "one" ? "/orders" : "/stock", a["url.path"]);
+        });
+
+        async Task Work(string name, int first)
+        {
+            foreach (var turn in new[] { first, first + 2 })
+            {
+                await turns[turn].Task;
+                app.Logger.LogInformation(name == "one" ? "one" : "two");
+                if (turn + 1 < turns.Length)
+                {
+                    turns[turn + 1].SetResult();
+                }
+            }
         }
     }
 
@@ -306,6 +458,14 @@ public sealed class CircuitFieldsTests
         return fields;
     }
 
+    // As Blazor registers them: all belong to the circuit. Without users, who it is never gets known.
+    private static ServiceProvider CircuitServices(Users? users) => new ServiceCollection()
+        .AddHttpContextAccessor()
+        .AddScoped<NavigationManager>(_ => new Page("/orders"))
+        .AddScoped<AuthenticationStateProvider>(_ => users ?? (AuthenticationStateProvider)new Undecided())
+        .AddScoped<CircuitFields>()
+        .BuildServiceProvider();
+
     private static Task<AuthenticationState> SignedIn(string name) => Task.FromResult(new AuthenticationState(
         new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, name)], "test"))));
 
@@ -320,5 +480,26 @@ public sealed class CircuitFieldsTests
             state ?? throw new InvalidOperationException("no state");
 
         public void Change(Task<AuthenticationState> changed) => NotifyAuthenticationStateChanged(changed);
+    }
+
+    // Its unfinished task leads back to the provider
+    private sealed class Undecided : AuthenticationStateProvider
+    {
+        private readonly TaskCompletionSource<AuthenticationState> answer = new();
+
+        public override async Task<AuthenticationState> GetAuthenticationStateAsync()
+        {
+            var state = await answer.Task;
+            NotifyAuthenticationStateChanged(answer.Task);
+            return state;
+        }
+    }
+
+    private sealed class Failing(IServiceProvider services) : IServiceProvider
+    {
+        public bool Fails { get; set; }
+
+        public object? GetService(Type type) =>
+            Fails ? throw new ObjectDisposedException(nameof(IServiceProvider)) : services.GetService(type);
     }
 }

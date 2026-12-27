@@ -15,8 +15,12 @@ namespace AppLogging.Hosting;
 /// <remarks>
 /// Takes the provider, not the services it needs: those are missing in an application without Blazor, where the
 /// container would refuse this class when it checks the registrations.
+/// <para>
+/// Work that a page started can go on after its circuit has closed, and has this object for as long. From then on
+/// it holds only the page and the user as text, so that such work does not keep the circuit's services in memory.
+/// </para>
 /// </remarks>
-internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
+internal sealed class CircuitFields(IServiceProvider provider) : CircuitHandler
 {
     /// <summary>The circuit whose work is running, also after an await; null outside a circuit.</summary>
     public static readonly AsyncLocal<CircuitFields?> Current = new();
@@ -29,6 +33,8 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
 
     private static readonly object ClosingKey = new();
 
+    private volatile IServiceProvider? services = provider; // null once the circuit has closed
+    private string? lastPath; // set when the circuit closes
     private Task<AuthenticationState>? latest;
 
     // Outside the application's own handlers, so that their logs have the fields too
@@ -41,14 +47,16 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
         {
             try
             {
-                return services.GetService<NavigationManager>() is { } navigation
-                    ? PathString.FromUriComponent(new Uri(navigation.Uri)).Value
-                    : null;
+                if (services?.GetService<NavigationManager>() is { } navigation)
+                {
+                    return PathString.FromUriComponent(new Uri(navigation.Uri)).Value;
+                }
             }
             catch (Exception)
             {
-                return null; // no page yet, or the circuit is gone; a log must never fail for that
+                // No page yet, or the circuit closed just now; a log must never fail for that
             }
+            return lastPath;
         }
     }
 
@@ -58,10 +66,10 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
     {
         try
         {
-            if (services.GetService<AuthenticationStateProvider>() is { } provider)
+            if (services?.GetService<AuthenticationStateProvider>() is { } users)
             {
-                provider.AuthenticationStateChanged += Follow;
-                Follow(provider.GetAuthenticationStateAsync());
+                users.AuthenticationStateChanged += Follow;
+                Follow(users.GetAuthenticationStateAsync());
             }
         }
         catch (Exception)
@@ -71,13 +79,28 @@ internal sealed class CircuitFields(IServiceProvider services) : CircuitHandler
         return Task.CompletedTask;
     }
 
-    // The components are disposed after this, outside any inbound activity. The request that closes the circuit is
-    // the one thing that their logs can still see.
     public override Task OnCircuitClosedAsync(Circuit circuit, CancellationToken cancellationToken)
     {
-        if (services.GetService<IHttpContextAccessor>()?.HttpContext is { } context)
+        var closing = services;
+        lastPath = Path;
+        services = null;
+        latest = null; // while unfinished, it leads back to the authentication service
+        try
         {
-            context.Items[ClosingKey] = this;
+            // The components are disposed after this, outside any inbound activity. The request that closes the
+            // circuit is the one thing that their logs can still see.
+            if (closing?.GetService<IHttpContextAccessor>()?.HttpContext is { } context)
+            {
+                context.Items[ClosingKey] = this;
+            }
+            if (closing?.GetService<AuthenticationStateProvider>() is { } users)
+            {
+                users.AuthenticationStateChanged -= Follow;
+            }
+        }
+        catch (Exception)
+        {
+            // Only the logs of that disposal lack the page then
         }
         return Task.CompletedTask;
     }
