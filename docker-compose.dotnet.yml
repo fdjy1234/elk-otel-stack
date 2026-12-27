@@ -9,6 +9,8 @@ services:
     build:
       context: ./sample-app-dotnet
       dockerfile: Dockerfile
+      args:
+        PROJECT: SampleApi
     container_name: sample-dotnet-api
     logging: # json-file, so that Filebeat can read it
       driver: json-file
@@ -20,9 +22,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - OTEL_SERVICE_NAME=sample-dotnet-api
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
-      - DEPLOYMENT_ENV=docker
+      - AppLog__ServiceName=sample-dotnet-api
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
       - ASPNETCORE_ENVIRONMENT=Production
     networks:
       - elk-otel-net
@@ -35,3 +37,136 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  sample-dotnet-razorpages:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+      args:
+        PROJECT: SampleRazorPages
+    container_name: sample-dotnet-razorpages
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    hostname: sample-dotnet-razorpages
+    restart: unless-stopped
+    ports:
+      - "8093:8080"
+    environment:
+      - AppLog__ServiceName=sample-dotnet-razorpages
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
+      - SampleApi__BaseUrl=http://sample-dotnet-api:8080
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - elk-otel-net
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  sample-dotnet-blazor:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+      args:
+        PROJECT: SampleBlazor
+    container_name: sample-dotnet-blazor
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    hostname: sample-dotnet-blazor
+    restart: unless-stopped
+    ports:
+      - "8092:8080"
+    environment:
+      - AppLog__ServiceName=sample-dotnet-blazor
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
+      - SampleApi__BaseUrl=http://sample-dotnet-api:8080
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - elk-otel-net
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # The background program has no web server, so no port and no healthcheck
+  sample-dotnet-worker:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+      args:
+        PROJECT: SampleWorker
+    container_name: sample-dotnet-worker
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    hostname: sample-dotnet-worker
+    restart: unless-stopped
+    environment:
+      - AppLog__ServiceName=sample-dotnet-worker
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
+      - SampleApi__BaseUrl=http://sample-dotnet-api:8080
+      - DOTNET_ENVIRONMENT=Production
+      # Shortened by scripts/check-outage.sh, so that there are several runs while the platform is down
+      - Worker__IntervalSeconds=${WORKER_INTERVAL_SECONDS:-30}
+    networks:
+      - elk-otel-net
+    depends_on:
+      sample-dotnet-api:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy
+
+  # The same program as a single run, started by a scheduler and not by "up":
+  #   docker compose -f docker-compose.yml -f docker-compose.dotnet.yml run --rm --build sample-dotnet-job
+  # Logs it cannot send are lost with the container, which --rm removes. With a volume at /app/App_Data
+  # (run -v <name>:/app/App_Data) the next run sends them.
+  sample-dotnet-job:
+    build:
+      context: ./sample-app-dotnet
+      dockerfile: Dockerfile
+      args:
+        PROJECT: SampleWorker
+    container_name: sample-dotnet-job
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    hostname: sample-dotnet-job
+    profiles: ["jobs"]
+    restart: "no"
+    command: ["product-count"]
+    environment:
+      - AppLog__ServiceName=sample-dotnet-job
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
+      - SampleApi__BaseUrl=http://sample-dotnet-api:8080
+      - DOTNET_ENVIRONMENT=Production
+    networks:
+      - elk-otel-net
+    depends_on:
+      sample-dotnet-api:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy

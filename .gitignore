@@ -22,4 +22,7 @@ Thumbs.db
 # .NET build artifacts
 bin/
 obj/
+App_Data/
 
+# Node.js
+node_modules/

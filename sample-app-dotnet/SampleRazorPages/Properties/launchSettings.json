@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "SampleRazorPages": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:8093",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

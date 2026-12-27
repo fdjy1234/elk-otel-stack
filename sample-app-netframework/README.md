@@ -115,7 +115,7 @@ New-Service -Name SampleWorker -BinaryPathName '"C:\Apps\SampleWorker\SampleWork
 | `http.request.method`、`url.path`、`client.address` | 請求，不含網址參數 | 自動 |
 | `http.response.status_code`、`http.server.request.duration` | 結果與秒數 | 自動，每個請求結束時記一筆 |
 | `user.id` | 登入帳號 | 自動 |
-| `app.job_name`、`app.job_result`、`app.job_duration` | 工作名稱、`succeeded` 或 `failed`、秒數 | `AppLog.RunJob` |
+| `app.job_name`、`app.job_result`、`app.job_duration` | 工作名稱、結果（`succeeded`、`failed`，`canceled` 只有 .NET 11）、秒數 | 只有背景工作才有：`AppLog.RunJob`；.NET 11 用 [`JobRunner`](../sample-app-dotnet/README.md#背景程式) |
 | `app.*` | 業務資料，例如 `app.order_id` | 各系統自訂 |
 
 規則：

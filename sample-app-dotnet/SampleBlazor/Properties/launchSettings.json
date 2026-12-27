@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "SampleBlazor": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:8092",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}
