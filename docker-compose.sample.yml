@@ -10,6 +10,11 @@ services:
       context: ./sample-app
       dockerfile: Dockerfile
     container_name: sample-app
+    logging: # json-file, so that Filebeat can read it
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     hostname: sample-app
     restart: unless-stopped
     environment:

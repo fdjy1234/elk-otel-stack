@@ -27,7 +27,7 @@ echo " Trace ID: $TRACE_ID"
 echo ""
 
 # Test 1: Send a trace
-echo -n "[1/6] Sending test trace... "
+echo -n "[1/7] Sending test trace... "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/traces" \
   -H "Content-Type: application/json" \
@@ -71,7 +71,7 @@ else
 fi
 
 # Test 2: Send a metric
-echo -n "[2/6] Sending test metric... "
+echo -n "[2/7] Sending test metric... "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/metrics" \
   -H "Content-Type: application/json" \
@@ -116,7 +116,7 @@ else
 fi
 
 # Test 3: Send a log
-echo -n "[3/6] Sending test log...    "
+echo -n "[3/7] Sending test log...    "
 HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
   -X POST "$OTEL_HTTP_ENDPOINT/v1/logs" \
   -H "Content-Type: application/json" \
@@ -154,14 +154,14 @@ else
     FAILED=1
 fi
 
-# Tests 4-6: each signal must become searchable in Elasticsearch
-check_stored() { # label index field
+# Tests 4-7: each signal must become searchable in Elasticsearch
+check_stored() { # label index query
     echo -n "$1"
     for _ in $(seq 30); do
         response=$(curl -s -u "elastic:$ELASTIC_PASSWORD" \
             "http://localhost:${ELASTICSEARCH_PORT:-9200}/$2/_count" \
             -H "Content-Type: application/json" \
-            -d "{\"query\":{\"term\":{\"$3\":\"$TRACE_ID\"}}}") || true
+            -d "{\"query\":{\"query_string\":{\"query\":\"$3\"}}}") || true
         if grep -q '"count":[1-9]' <<< "$response"; then
             echo "OK"
             return
@@ -171,9 +171,11 @@ check_stored() { # label index field
     echo "FAILED (not found in $2 after 60s)"
     FAILED=1
 }
-check_stored "[4/6] Trace stored...  " "traces-apm*" "trace.id"
-check_stored "[5/6] Metric stored... " "metrics-*.otel-*" "attributes.test.run"
-check_stored "[6/6] Log stored...    " "logs-*.otel-*" "trace_id"
+check_stored "[4/7] Trace stored...  " "traces-apm*" "trace.id:$TRACE_ID"
+check_stored "[5/7] Metric stored... " "metrics-*.otel-*" "attributes.test.run:$TRACE_ID"
+check_stored "[6/7] Log stored...    " "logs-*.otel-*" "trace_id:$TRACE_ID"
+# Filebeat logs its own metrics every 30s, so a working pipeline always has recent entries
+check_stored "[7/7] Container logs... " "logs-beats-default" "container.name:filebeat AND @timestamp:[now-2m TO *]"
 
 echo ""
 echo "============================================="

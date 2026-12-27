@@ -58,6 +58,11 @@ jobs:
       - name: Prepare host
         run: |
           sudo sysctl -w vm.max_map_count=262144
+          # Not json-file: container logs must be collected whatever the daemon's default is
+          sudo test -s /etc/docker/daemon.json || echo '{}' | sudo tee /etc/docker/daemon.json
+          sudo jq '."log-driver" = "local"' /etc/docker/daemon.json > /tmp/daemon.json
+          sudo cp /tmp/daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
           # Non-default password, so the .env.local override is tested too
           echo 'ELASTIC_PASSWORD=Ci-Only!Password' > .env.local
       - name: Start the stack
