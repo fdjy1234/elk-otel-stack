@@ -1,11 +1,13 @@
 using AppLogging.Hosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry.Logs;
+using Xunit;
 
 namespace AppLogging.Hosting.Tests;
 
@@ -39,6 +41,40 @@ internal static class TestApp
     public static bool IsRequestLog(LogRecord record) =>
         record.CategoryName == "AppLogging.Hosting.RequestLogMiddleware" && record.Exception is null;
 
+    // Until the server is done with one more request. The response reaches the client before that.
+    public static async Task RequestCompleted(this WebApplication app) =>
+        Assert.True(await app.Services.GetRequiredService<CompletedRequests>().Count.WaitAsync(
+            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "The request did not complete");
+
+    private sealed class CompletedRequests : IStartupFilter
+    {
+        public SemaphoreSlim Count { get; } = new(0);
+
+        // Registered first, so it is the last thing done for a request
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, rest) =>
+            {
+                context.Response.OnCompleted(() =>
+                {
+                    Count.Release();
+                    return Task.CompletedTask;
+                });
+                try
+                {
+                    await rest(context);
+                }
+                // TestServer does not run OnCompleted for a request that ends in an exception
+                catch when (context.RequestServices.GetRequiredService<IServer>() is TestServer)
+                {
+                    Count.Release();
+                    throw;
+                }
+            });
+            next(app);
+        };
+    }
+
     public static (WebApplication App, List<LogRecord> Logs) Create(Action<WebApplicationBuilder>? configure = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -50,6 +86,9 @@ internal static class TestApp
         builder.Configuration["AppLog:ServiceName"] = "test";
         builder.Configuration["AppLog:Endpoint"] = "http://127.0.0.1:9"; // nothing listens here
         configure?.Invoke(builder);
+        // Before AddAppLog, so that it is outside the request logging
+        var completed = new CompletedRequests();
+        builder.Services.AddSingleton(completed).AddSingleton<IStartupFilter>(completed);
         builder.AddAppLog();
 
         var logs = new List<LogRecord>();

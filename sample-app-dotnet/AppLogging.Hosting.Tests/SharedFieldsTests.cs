@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -108,6 +109,60 @@ public sealed class SharedFieldsTests
         var a = Attributes(Assert.Single(logs, log => log.FormattedMessage == "Outside"));
         Assert.Equal("cleanup", a["app.job_name"]);
         Assert.DoesNotContain(a.Keys, k => k is "http.request.method" or "url.path" or "client.address" or "user.id");
+    }
+
+    [Fact]
+    public async Task Ipv4_mapped_client_address_is_plain_ipv4()
+    {
+        var a = Attributes(await LogInRequest(logger => logger.LogInformation("Hello"), app => app.Use((context, next) =>
+        {
+            context.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:10.0.0.5");
+            return next(context);
+        })));
+
+        Assert.Equal("10.0.0.5", a["client.address"]);
+    }
+
+    [Fact]
+    public async Task Key_repeated_in_a_message_is_sent_once()
+    {
+        var inRequest = await LogInRequest(logger => logger.LogInformation("{app.id} {app.id}", "A", "B"));
+        var (app, logs) = Create();
+        await using (app)
+        {
+            await app.StartAsync(Cancellation);
+            app.Logger.LogInformation("{app.id} {app.id}", "A", "B");
+        }
+
+        Assert.Equal("A", Attributes(inRequest)["app.id"]); // fails if a key appears twice
+        Assert.Equal("A", Attributes(Assert.Single(logs, log => log.FormattedMessage == "A B"))["app.id"]);
+    }
+
+    // A request can be torn down while another thread is still writing a log for it
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Torn_down_request_does_not_break_logging(bool disposed)
+    {
+        var context = disposed ? new DefaultHttpContext() : new DefaultHttpContext(new FeatureCollection());
+        if (disposed)
+        {
+            context.Uninitialize();
+        }
+        var (app, logs) = Create(builder => builder.Services.AddSingleton<IHttpContextAccessor>(
+            new HttpContextAccessorStub { HttpContext = context }));
+        await using (app)
+        {
+            await app.StartAsync(Cancellation);
+            app.Logger.LogInformation("Still logged");
+        }
+
+        Assert.Single(logs, log => log.FormattedMessage == "Still logged");
+    }
+
+    private sealed class HttpContextAccessorStub : IHttpContextAccessor
+    {
+        public HttpContext? HttpContext { get; set; }
     }
 
     [Fact]

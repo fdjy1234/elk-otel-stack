@@ -42,9 +42,13 @@ public static class AppLogExtensions
                 "Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogLevel.None)
             .AddFilter<OpenTelemetryLoggerProvider>(
                 "Microsoft.AspNetCore.Diagnostics.DeveloperExceptionPageMiddleware", LogLevel.None)
-            .AddFilter<OpenTelemetryLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel", LogLevel.None)
-            // With the dot, the rule above does not cover what is below Kestrel
-            .AddFilter<OpenTelemetryLoggerProvider>("Microsoft.AspNetCore.Server.Kestrel.", frameworkLevel);
+            // Kestrel reports the exceptions that leave the application; those the middleware has logged are dropped
+            .AddFilter<OpenTelemetryLoggerProvider>(KestrelDuplicateLog.Category,
+                level => level >= frameworkLevel && !KestrelDuplicateLog.IsDuplicate(level))
+            .AddFilter<KestrelDuplicateLog>(null, LogLevel.None)
+            .AddFilter<KestrelDuplicateLog>(KestrelDuplicateLog.Category, LogLevel.Error);
+        // First, so that it is called before the OpenTelemetry logger
+        builder.Services.Insert(0, ServiceDescriptor.Singleton<ILoggerProvider, KestrelDuplicateLog>());
 
         builder.Services.AddHttpContextAccessor();
         // The logger factory hands the scopes to this one, where SharedFieldsProcessor can read them

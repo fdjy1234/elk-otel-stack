@@ -12,6 +12,7 @@ namespace AppLogging.Hosting;
 internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<RequestLogMiddleware> logger)
 {
     private static readonly object PathKey = new();
+    private static readonly object HandledKey = new();
 
     // Health checks, and what Blazor needs for itself
     private static readonly PathString[] QuietPaths = ["/health", "/_blazor", "/_framework"];
@@ -24,6 +25,10 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
 
     // Without the query string, which can hold personal data
     private static string FullPath(HttpRequest request) => request.PathBase.Add(request.Path).Value ?? "";
+
+    /// <summary>Whether this exception has left the pipeline through here, logged or meant not to be.</summary>
+    public static bool HasHandled(HttpContext context, Exception exception) =>
+        context.Items.TryGetValue(HandledKey, out var handled) && ReferenceEquals(handled, exception);
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -44,6 +49,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
             {
                 LogError(e);
             }
+            context.Items[HandledKey] = e; // the server is about to see it too
             if (!quiet)
             {
                 // What the caller gets: once the response has started its status is out. Otherwise the server
@@ -64,7 +70,12 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         // A static file is known by its endpoint; an extension in the path would not tell
         if (!quiet && context.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is null)
         {
-            LogRequest(context, context.Response.StatusCode, started);
+            // Only then is the status final: the server still has to start the response, and can fail to
+            context.Response.OnCompleted(() =>
+            {
+                LogRequest(context, context.Response.StatusCode, started);
+                return Task.CompletedTask;
+            });
         }
     }
 

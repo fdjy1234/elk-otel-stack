@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using OpenTelemetry.Logs;
+using OpenTelemetry.Trace;
 using Xunit;
 using static AppLogging.Hosting.Tests.TestApp;
 
@@ -25,6 +27,7 @@ public sealed class RequestLogTests
             app.MapGet("/orders", () => "ok");
             await app.StartAsync(Cancellation);
             await app.GetTestClient().GetStringAsync("/orders?card=1234", Cancellation);
+            await app.RequestCompleted();
         }
 
         var r = Assert.Single(logs, IsRequestLog);
@@ -50,6 +53,7 @@ public sealed class RequestLogTests
             app.MapGet(path, () => "ok");
             await app.StartAsync(Cancellation);
             Assert.Equal("ok", await app.GetTestClient().GetStringAsync(path, Cancellation));
+            await app.RequestCompleted();
         }
 
         Assert.DoesNotContain(logs, IsRequestLog);
@@ -73,6 +77,7 @@ public sealed class RequestLogTests
             app.MapStaticAssets(manifest);
             await app.StartAsync(Cancellation);
             Assert.Equal("body", await app.GetTestClient().GetStringAsync("/site.css", Cancellation));
+            await app.RequestCompleted();
         }
 
         Assert.DoesNotContain(logs, IsRequestLog);
@@ -115,6 +120,7 @@ public sealed class RequestLogTests
             {
                 Assert.Equal(HttpStatusCode.InternalServerError, (await request).StatusCode);
             }
+            await app.RequestCompleted();
         }
 
         var error = Assert.Single(logs, r => r.Exception is not null);
@@ -193,6 +199,7 @@ public sealed class RequestLogTests
             app.MapGet("/broken", string () => throw new BadHttpRequestException("bad"));
             await app.StartAsync(Cancellation);
             answered = (await app.GetTestClient().GetAsync("/broken", Cancellation)).StatusCode;
+            await app.RequestCompleted();
         }
 
         var error = Assert.Single(logs, r => r.Exception is not null);
@@ -226,16 +233,49 @@ public sealed class RequestLogTests
             await client.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
 
-            // The server notices after the client has given up
-            for (var i = 0; i < 500 && !logs.ToArray().Any(IsRequestLog); i++)
-            {
-                await Task.Delay(10, Cancellation);
-            }
+            await app.RequestCompleted(); // the server notices after the client has given up
         }
 
         var line = Assert.Single(logs, IsRequestLog);
         Assert.Equal(499, Attributes(line)["http.response.status_code"]);
         Assert.DoesNotContain(logs, r => r.LogLevel >= LogLevel.Error);
+    }
+
+    [Theory]
+    [InlineData("/health")]
+    [InlineData("/_blazor")]
+    [InlineData("/_framework")]
+    public async Task Quiet_paths_are_not_traced(string prefix)
+    {
+        // The listener also sees the requests of tests running at the same time, so these paths are unique
+        var id = Guid.NewGuid().ToString("N");
+        var quiet = $"{prefix}/{id}";
+        var normal = $"/orders/{id}";
+        var spans = new List<Activity>();
+        var (app, _) = Create(builder => builder.Services.ConfigureOpenTelemetryTracerProvider(
+            tracing => tracing.AddInMemoryExporter(spans)));
+        string[] Traced() => spans.ToArray()
+            .Where(s => s.Kind == ActivityKind.Server)
+            .Select(s => (string)s.GetTagItem("url.path")!)
+            .Where(path => path.EndsWith(id, StringComparison.Ordinal))
+            .ToArray();
+        await using (app)
+        {
+            app.MapGet(quiet, () => "ok");
+            app.MapGet(normal, () => "ok");
+            await app.StartAsync(Cancellation);
+            await app.GetTestClient().GetStringAsync(quiet, Cancellation);
+            await app.RequestCompleted();
+            await app.GetTestClient().GetStringAsync(normal, Cancellation);
+
+            // The span ends a moment after the request has completed
+            for (var i = 0; i < 500 && !Traced().Contains(normal); i++)
+            {
+                await Task.Delay(10, Cancellation);
+            }
+        }
+
+        Assert.Equal([normal], Traced());
     }
 
     private sealed class HandlerSwitch

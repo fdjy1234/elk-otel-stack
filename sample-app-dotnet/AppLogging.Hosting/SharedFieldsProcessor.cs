@@ -18,17 +18,17 @@ internal sealed class SharedFieldsProcessor(IHttpContextAccessor accessor, IExte
         var shared = new Dictionary<string, object?>();
         AddScopeFields(shared);
         AddRequestFields(shared);
-        if (shared.Count == 0)
-        {
-            return;
-        }
 
-        var fields = new List<KeyValuePair<string, object?>>(record.Attributes ?? []);
-        foreach (var field in fields)
+        // Each name once, and what the message says comes first
+        var fields = new List<KeyValuePair<string, object?>>();
+        var names = new HashSet<string>();
+        foreach (var field in (record.Attributes ?? []).Concat(shared))
         {
-            shared.Remove(field.Key);
+            if (names.Add(field.Key))
+            {
+                fields.Add(field);
+            }
         }
-        fields.AddRange(shared);
         record.Attributes = fields;
     }
 
@@ -64,16 +64,18 @@ internal sealed class SharedFieldsProcessor(IHttpContextAccessor accessor, IExte
             fields["url.path"] = RequestLogMiddleware.OriginalPath(context);
             if (context.Connection.RemoteIpAddress is { } address)
             {
-                fields["client.address"] = address.ToString();
+                // A dual-mode socket gives IPv4 callers as ::ffff:10.0.0.5
+                fields["client.address"] = (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
             }
             if (context.User.Identity is { IsAuthenticated: true, Name: { } user })
             {
                 fields["user.id"] = user;
             }
         }
-        catch (ObjectDisposedException)
+        catch (Exception)
         {
-            // The request ended while another thread was writing this log
+            // The request ended while another thread was writing this log. How that fails varies, and logging
+            // must never throw into the application.
         }
     }
 }
