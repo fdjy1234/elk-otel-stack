@@ -3,6 +3,9 @@
 //   RAZOR_URL, BLAZOR_URL  address of each site; a site whose variable is not set is skipped
 //   CHROME_PATH            browser to use
 //
+// The sites must run outside Development, as they do in docker-compose.dotnet.yml: in Development the developer
+// exception page takes the place of the error page that is checked here.
+//
 // The last line of output holds the trace ids, for example {"razor":{"createOrder":"<id>","findProducts":"<id>"}}
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
