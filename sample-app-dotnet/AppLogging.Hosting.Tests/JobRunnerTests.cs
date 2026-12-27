@@ -37,6 +37,10 @@ public sealed class JobRunnerTests
 
     private static JobRunner Runner(IHost host) => host.Services.GetRequiredService<JobRunner>();
 
+    // The exporter also gets the request spans of web tests running at the same time
+    private static Activity JobSpan(List<Activity> spans) =>
+        Assert.Single(spans.ToArray(), span => span.Source.Name == JobRunner.SourceName);
+
     private static bool IsResult(LogRecord record) => record.CategoryName == "AppLogging.Hosting.JobRunner";
 
     [Fact]
@@ -65,7 +69,7 @@ public sealed class JobRunnerTests
         Assert.NotEqual(default, result.TraceId);
         Assert.Equal(result.TraceId, work.TraceId);
 
-        var span = Assert.Single(spans);
+        var span = JobSpan(spans);
         Assert.Equal(result.TraceId, span.TraceId);
         Assert.Equal(ActivityStatusCode.Unset, span.Status);
     }
@@ -87,7 +91,11 @@ public sealed class JobRunnerTests
         Assert.Same(failure, result.Exception);
         Assert.Equal("failed", Attributes(result)["app.job_result"]);
         Assert.Equal("product-count", Attributes(result)["app.job_name"]);
-        Assert.Equal(ActivityStatusCode.Error, Assert.Single(spans).Status);
+        var span = JobSpan(spans);
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        var recorded = Assert.Single(span.Events, e => e.Name == "exception");
+        Assert.Equal(typeof(InvalidOperationException).FullName,
+            recorded.Tags.Single(tag => tag.Key == "exception.type").Value);
     }
 
     [Fact]
@@ -108,7 +116,9 @@ public sealed class JobRunnerTests
         var result = Assert.Single(logs, IsResult);
         Assert.Equal(LogLevel.Information, result.LogLevel);
         Assert.Equal("canceled", Attributes(result)["app.job_result"]);
-        Assert.Equal(ActivityStatusCode.Unset, Assert.Single(spans).Status);
+        var span = JobSpan(spans);
+        Assert.Equal(ActivityStatusCode.Unset, span.Status);
+        Assert.DoesNotContain(span.Events, e => e.Name == "exception");
     }
 
     [Fact]
@@ -124,7 +134,7 @@ public sealed class JobRunnerTests
         var result = Assert.Single(logs, IsResult);
         Assert.Equal(LogLevel.Error, result.LogLevel);
         Assert.Equal("failed", Attributes(result)["app.job_result"]);
-        Assert.Equal(ActivityStatusCode.Error, Assert.Single(spans).Status);
+        Assert.Equal(ActivityStatusCode.Error, JobSpan(spans).Status);
     }
 
     [Fact]

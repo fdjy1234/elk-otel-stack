@@ -81,8 +81,12 @@ public static class AppLogExtensions
                 })
             .WithTracing(tracing => tracing
                 .AddSource(JobRunner.SourceName)
-                .AddAspNetCoreInstrumentation(aspNetCore => aspNetCore.Filter =
-                    context => !RequestLogMiddleware.IsQuiet(context.Request.Path))
+                .AddAspNetCoreInstrumentation(aspNetCore =>
+                {
+                    aspNetCore.Filter = context => !RequestLogMiddleware.IsQuiet(context.Request.Path);
+                    aspNetCore.RecordException = true; // the platform's error view is built from these
+                })
+                // No RecordException here: .NET 11 records a failed call's exception itself
                 .AddHttpClientInstrumentation()
                 .AddOtlpExporter(exporter => Configure(exporter, settings, "v1/traces")))
             .WithMetrics(metrics => metrics

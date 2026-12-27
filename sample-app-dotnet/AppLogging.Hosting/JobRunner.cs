@@ -36,6 +36,7 @@ public sealed class JobRunner(ILogger<JobRunner> logger)
         catch (Exception e)
         {
             activity?.SetStatus(ActivityStatusCode.Error);
+            activity?.AddException(e);
             LogResult(LogLevel.Error, e, jobName, "failed", started);
             throw;
         }

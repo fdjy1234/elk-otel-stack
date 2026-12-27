@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.StaticAssets;
 using Microsoft.Extensions.Logging;
 
@@ -71,6 +72,7 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
         if (context.Features.Get<IExceptionHandlerFeature>()?.Error is { } error)
         {
             LogError(context, error);
+            RecordOnSpan(context, error);
         }
         // A static file is known by its endpoint; an extension in the path would not tell
         if (!quiet && context.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is null)
@@ -81,6 +83,17 @@ internal sealed class RequestLogMiddleware(RequestDelegate next, ILogger<Request
                 LogRequest(context, context.Response.StatusCode, started);
                 return Task.CompletedTask;
             });
+        }
+    }
+
+    // The tracing instrumentation records only what nothing handled. The developer exception page is both: it
+    // answers the request, and reports the exception as unhandled, so that one is on the span already.
+    private static void RecordOnSpan(HttpContext context, Exception error)
+    {
+        if (context.Features.Get<IHttpActivityFeature>()?.Activity is { } activity
+            && !activity.Events.Any(e => e.Name == "exception"))
+        {
+            activity.AddException(error);
         }
     }
 
