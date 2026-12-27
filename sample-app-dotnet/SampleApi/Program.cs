@@ -1,27 +1,18 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using OpenTelemetry;
-using OpenTelemetry.Logs;
+using AppLogging.Hosting;
 using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // ---------------------------------------------------------------------------
-// OpenTelemetry Configuration
+// Logs, traces and metrics (settings: the AppLog section of appsettings.json)
 // ---------------------------------------------------------------------------
-var serviceName = builder.Configuration["OTEL_SERVICE_NAME"] ?? "sample-dotnet-api";
-var serviceVersion = "1.0.0";
-var otlpEndpoint = builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] ?? "http://localhost:4317";
+builder.AddAppLog();
 
-var resourceBuilder = ResourceBuilder.CreateDefault()
-    .AddService(serviceName, serviceVersion: serviceVersion)
-    .AddAttributes(new Dictionary<string, object>
-    {
-        ["deployment.environment"] = builder.Configuration["DEPLOYMENT_ENV"] ?? "development",
-        ["host.name"] = Environment.MachineName,
-    });
+var serviceName = builder.Configuration["AppLog:ServiceName"]!;
+var serviceVersion = "1.0.0";
 
 // Custom ActivitySource and Meter
 var activitySource = new ActivitySource(serviceName, serviceVersion);
@@ -33,53 +24,9 @@ var activeRequests = meter.CreateUpDownCounter<long>("api.requests.active", "req
 var requestDuration = meter.CreateHistogram<double>("api.request.duration", "ms", "Request duration");
 var itemsGauge = meter.CreateObservableGauge("api.items.count", () => ProductStore.Products.Count, "items", "Number of items in store");
 
-// --- Tracing ---
-builder.Services.AddOpenTelemetry()
-    .WithTracing(tracing =>
-    {
-        tracing
-            .SetResourceBuilder(resourceBuilder)
-            .AddSource(serviceName)
-            .AddAspNetCoreInstrumentation(opts =>
-            {
-                opts.RecordException = true;
-                opts.Filter = ctx => !ctx.Request.Path.StartsWithSegments("/health");
-            })
-            .AddHttpClientInstrumentation(opts => opts.RecordException = true)
-            .AddOtlpExporter(opts =>
-            {
-                opts.Endpoint = new Uri(otlpEndpoint);
-            });
-    })
-    .WithMetrics(metrics =>
-    {
-        metrics
-            .SetResourceBuilder(resourceBuilder)
-            .AddMeter(serviceName)
-            .AddAspNetCoreInstrumentation()
-            .AddHttpClientInstrumentation()
-            .AddRuntimeInstrumentation()
-            .AddOtlpExporter(opts =>
-            {
-                opts.Endpoint = new Uri(otlpEndpoint);
-            });
-    });
-
-// --- Logging ---
-builder.Logging.ClearProviders();
-builder.Logging.AddOpenTelemetry(logging =>
-{
-    logging
-        .SetResourceBuilder(resourceBuilder)
-        .AddOtlpExporter(opts =>
-        {
-            opts.Endpoint = new Uri(otlpEndpoint);
-        });
-    logging.IncludeFormattedMessage = true;
-    logging.IncludeScopes = true;
-    logging.ParseStateValues = true;
-});
-builder.Logging.AddConsole();
+// The package does not know about these
+builder.Services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddSource(serviceName));
+builder.Services.ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(serviceName));
 
 // Health checks
 builder.Services.AddHealthChecks();
@@ -138,7 +85,7 @@ app.MapGet("/weatherforecast", () =>
     }).ToArray();
 
     activity?.SetTag("forecast.count", forecast.Length);
-    logger.LogInformation("Generated {Count} weather forecasts", forecast.Length);
+    logger.LogInformation("Generated {app.item_count} weather forecasts", forecast.Length);
 
     return Results.Ok(forecast);
 }).WithName("GetWeatherForecast").WithTags("weather");
@@ -150,7 +97,7 @@ app.MapGet("/products", () =>
     requestCounter.Add(1, new KeyValuePair<string, object?>("endpoint", "products"));
 
     activity?.SetTag("products.count", ProductStore.Products.Count);
-    logger.LogInformation("Listing {Count} products", ProductStore.Products.Count);
+    logger.LogInformation("Listing {app.item_count} products", ProductStore.Products.Count);
 
     return Results.Ok(ProductStore.Products.Values.ToList());
 }).WithName("GetProducts").WithTags("products");
@@ -173,7 +120,7 @@ app.MapPost("/products", (ProductRequest request) =>
         { "product.name", request.Name },
     }));
 
-    logger.LogInformation("Created product {ProductId}: {ProductName} (${Price})", id, request.Name, request.Price);
+    logger.LogInformation("Created product {app.product_id}: {app.product_name} (${app.price})", id.ToString(), request.Name, request.Price);
 
     return Results.Created($"/products/{id}", product);
 }).WithName("CreateProduct").WithTags("products");
@@ -187,12 +134,12 @@ app.MapGet("/products/{id:int}", (int id) =>
 
     if (ProductStore.Products.TryGetValue(id, out var product))
     {
-        logger.LogInformation("Found product {ProductId}: {ProductName}", id, product.Name);
+        logger.LogInformation("Found product {app.product_id}: {app.product_name}", id.ToString(), product.Name);
         return Results.Ok(product);
     }
 
     activity?.SetStatus(ActivityStatusCode.Error, $"Product {id} not found");
-    logger.LogWarning("Product {ProductId} not found", id);
+    logger.LogWarning("Product {app.product_id} not found", id.ToString());
     return Results.NotFound(new { error = "Product not found", id });
 }).WithName("GetProduct").WithTags("products");
 
@@ -207,7 +154,7 @@ app.MapGet("/slow", async () =>
 
     var delayMs = Random.Shared.Next(500, 3000);
     activity?.SetTag("delay.ms", delayMs);
-    logger.LogInformation("Starting slow operation with {DelayMs}ms delay", delayMs);
+    logger.LogInformation("Starting slow operation with {app.delay_ms}ms delay", delayMs);
 
     // Simulate multi-step processing
     using (var step1 = activitySource.StartActivity("DatabaseQuery"))
@@ -238,7 +185,7 @@ app.MapGet("/slow", async () =>
     requestDuration.Record(sw.ElapsedMilliseconds, new KeyValuePair<string, object?>("endpoint", "slow"));
     activeRequests.Add(-1);
 
-    logger.LogInformation("Slow operation completed in {ElapsedMs}ms", sw.ElapsedMilliseconds);
+    logger.LogInformation("Slow operation completed in {app.elapsed_ms}ms", sw.ElapsedMilliseconds);
 
     return Results.Ok(new
     {
@@ -271,7 +218,7 @@ app.MapGet("/error", () =>
     {
         activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
         activity?.AddException(ex);
-        logger.LogError(ex, "Error in endpoint: {ErrorType}", ex.GetType().Name);
+        logger.LogError(ex, "Error in endpoint: {app.error_type}", ex.GetType().Name);
 
         return Results.Problem(
             detail: ex.Message,
@@ -322,7 +269,7 @@ ProductStore.Products[2] = new Product(2, "Mouse", 29.99m, DateTime.UtcNow);
 ProductStore.Products[3] = new Product(3, "Keyboard", 79.99m, DateTime.UtcNow);
 ProductStore.NextId = 4;
 
-logger.LogInformation("Application started: {ServiceName} v{Version}", serviceName, serviceVersion);
+logger.LogInformation("Application started");
 
 app.Run();
 

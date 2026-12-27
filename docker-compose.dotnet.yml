@@ -22,9 +22,9 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - OTEL_SERVICE_NAME=sample-dotnet-api
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
-      - DEPLOYMENT_ENV=docker
+      - AppLog__ServiceName=sample-dotnet-api
+      - AppLog__Endpoint=http://otel-collector:4318
+      - AppLog__Environment=development
       - ASPNETCORE_ENVIRONMENT=Production
     networks:
       - elk-otel-net
